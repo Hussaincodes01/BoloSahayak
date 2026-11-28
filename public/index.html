@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0e12" />
+  <meta name="description" content="BoloSahayak — bolkar madad. Report fraud, crop loss or train problems by speaking." />
+  <title>BoloSahayak — बोलो, मदद मिलेगी</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0' stop-color='%23ffe7b8'/%3E%3Cstop offset='.55' stop-color='%23f5a524'/%3E%3Cstop offset='1' stop-color='%23e2603c'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='28' fill='url(%23g)'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body data-state="idle">
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">BoloSahayak</span>
+      </div>
+      <div class="top-actions">
+        <button id="newBtn" class="ghost" type="button" hidden>नया केस</button>
+        <button id="langBtn" class="pill" type="button" aria-label="Change language">
+          <span data-l="hi">हिं</span><span class="sep">·</span><span data-l="en">EN</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <a id="urgent" class="urgent" href="tel:1930" hidden>
+      <span class="urgent-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>
+      </span>
+      <span class="urgent-text">
+        <strong id="urgentLabel">1930 पर अभी कॉल करें</strong>
+        <small id="urgentMeta"></small>
+      </span>
+    </a>
+
+    <main class="stage" id="stage">
+      <section class="orb-zone">
+        <button id="orb" class="orb" type="button" aria-label="बोलने के लिए टैप करें">
+          <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span>
+          <span class="orb-core"></span>
+        </button>
+        <div class="orb-text">
+          <p id="hint" class="hint">बोलने के लिए टैप करें</p>
+          <p id="interim" class="interim" aria-live="off"></p>
+        </div>
+      </section>
+
+      <section id="convo" class="convo" aria-live="polite"></section>
+
+      <section id="chooser" class="chooser" hidden>
+        <button type="button" data-agent="scam"><b>ScamSOS</b><span data-t="chooseScam">पैसों का फ्रॉड</span></button>
+        <button type="button" data-agent="crop"><b>FasalClaim AI</b><span data-t="chooseCrop">फ़सल का नुकसान</span></button>
+        <button type="button" data-agent="rail"><b>RailBolo</b><span data-t="chooseRail">ट्रेन में दिक्कत</span></button>
+      </section>
+
+      <section id="card" class="card" hidden>
+        <header class="card-head">
+          <div>
+            <p class="card-agent" id="cardAgent"></p>
+            <p class="card-title" id="cardTitle"></p>
+          </div>
+          <span class="card-ref" id="cardRef"></span>
+        </header>
+        <ul id="cardRows" class="rows"></ul>
+        <div id="cardExtras" class="extras"></div>
+      </section>
+    </main>
+
+    <footer class="composer">
+      <div id="samples" class="samples" aria-label="Try an example"></div>
+      <form id="typeForm" class="type-form" autocomplete="off">
+        <textarea id="typeInput" rows="1" placeholder="या यहाँ लिखें / बैंक SMS पेस्ट करें"></textarea>
+        <button type="submit" class="send" aria-label="Send">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12 2-12 2z"/></svg>
+        </button>
+      </form>
+      <p class="status" id="status"></p>
+    </footer>
+  </div>
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <h2 id="sheetTitle" class="sheet-title">शिकायत तैयार है</h2>
+      <p id="sheetRef" class="sheet-ref"></p>
+      <a id="sheetCall" class="btn primary" href="tel:1930"></a>
+      <a id="sheetPortal" class="btn" href="#" target="_blank" rel="noopener"></a>
+      <div class="btn-row">
+        <button id="copyBtn" class="btn small" type="button"></button>
+        <a id="waBtn" class="btn small wa" href="#" target="_blank" rel="noopener"></a>
+      </div>
+      <pre id="summary" class="summary"></pre>
+      <details class="form-details">
+        <summary id="formToggle"></summary>
+        <p class="demo-note" id="demoNote"></p>
+        <ul id="formFields" class="form-fields"></ul>
+      </details>
+      <div class="btn-row">
+        <button id="editBtn" class="btn small ghost" type="button"></button>
+        <button id="againBtn" class="btn small ghost" type="button"></button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/nlu.js"></script>
+  <script src="/js/agents.js"></script>
+  <script src="/js/dialog.js"></script>
+  <script src="/js/voice.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

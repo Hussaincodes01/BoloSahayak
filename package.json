@@ -1,0 +1,15 @@
+{
+  "name": "bolosahayak",
+  "version": "0.1.0",
+  "description": "Voice-first helper for Indian citizens: report UPI fraud, crop loss or train problems by speaking in Hindi, English or Hinglish.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/run.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
