@@ -27,9 +27,8 @@
 
 India already has the right help. People just can't reach it in time.
 
-| | | |
+| 24 lakh | 72 hours | 6.94 lakh |
 |:--:|:--:|:--:|
-| **24 lakh** | **72 hours** | **6.94 lakh** |
 | financial fraud complaints in 2025 (₹22,495 crore reported) | is all a farmer has to report local crop damage for insurance | RailMadad assistance cases in 2025-26 |
 | Help: **1930** · cybercrime.gov.in | Help: **14447** · Crop Insurance app | Help: **139** · RailMadad |
 
@@ -92,7 +91,7 @@ It says **“call 1930 now”** first (with a one-tap call bar), then picks **�
 
 ## 🗣️ Built for real, messy speech
 
-| | |
+| Real-world speech | How BoloSahayak handles it |
 |---|---|
 | **Mixed languages** | Hindi (Devanagari), English and Hinglish; switches reply language on its own |
 | **Numbers said any way** | *“bees hazaar”*, *“dhai lakh”*, *“20k”*, digits one by one, *“double 7”* |
