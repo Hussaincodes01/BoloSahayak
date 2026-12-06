@@ -103,6 +103,8 @@ class Helpline(BaseModel):
 
 class AgentConfig(BaseModel):
     version: str
+    # True when the server can run natural voice (Gemini Live native audio at /v1/live).
+    live_voice: bool = False
     helplines: list[Helpline]
     links: dict[str, str]
     agents: list[AgentPack]

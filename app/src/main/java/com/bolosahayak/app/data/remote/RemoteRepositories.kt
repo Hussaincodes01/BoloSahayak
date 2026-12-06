@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -208,7 +210,7 @@ private class ProxyAssistantSession(
     /** Same id on every reconnect, so the server resumes the conversation instead of starting over. */
     private val sessionId = java.util.UUID.randomUUID().toString()
     private val outbox = java.util.concurrent.ConcurrentLinkedQueue<String>()
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retryScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     @Volatile private var closed = false
     @Volatile private var attempts = 0
     @Volatile private var openedOnce = false
@@ -256,7 +258,7 @@ private class ProxyAssistantSession(
         if (closed || attempts >= 6 || (httpCode != null && httpCode in 400..499)) return
         val delayMs = 1000L shl attempts.coerceAtMost(4)
         attempts++
-        handler.postDelayed({ connect() }, delayMs)
+        retryScope.launch { kotlinx.coroutines.delay(delayMs); connect() }
     }
 
     private fun transmit(json: String) {
@@ -338,7 +340,7 @@ private class ProxyAssistantSession(
 
     override fun close() {
         closed = true
-        handler.removeCallbacksAndMessages(null)
+        retryScope.cancel()
         outbox.clear()
         socket?.close(1000, "closed by user")
     }

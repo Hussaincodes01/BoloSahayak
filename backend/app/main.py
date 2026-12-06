@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from .agent.engine import SessionRegistry
 from .config import Settings, get_settings
 from .deps import Services, build_services
-from .routes import api, voice
+from .routes import api, live, voice
 
 STATIC = Path(__file__).parent / "static"
 
@@ -55,6 +55,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     app.include_router(api.router)
     app.include_router(voice.router)
+    app.include_router(live.router)
+    app.state.live_connect = None  # tests swap in a fake Gemini Live session
 
     @app.exception_handler(RequestValidationError)
     async def bad_request(_: Request, exc: RequestValidationError):

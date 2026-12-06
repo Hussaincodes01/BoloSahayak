@@ -44,7 +44,7 @@ _OUT_OF_SCOPE = re.compile(
 
 _ABUSE = re.compile(r"(?i)\b(madarchod|behenchod|bhosdi|chutiya|fuck|bitch)\w*")
 
-_INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _URL = re.compile(r"(?i)\b((?:https?://|www\.)[^\s<>\"']+|(?:[a-z0-9-]+\.)+(?:com|in|net|org|xyz|top|link|app|io|me|co|info|site|online|ly)\b(?:/[^\s<>\"']*)?)")
 

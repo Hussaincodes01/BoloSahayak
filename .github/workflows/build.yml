@@ -45,12 +45,22 @@ jobs:
       - name: Android SDK (preinstalled on the runner)
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests (NLU, templates, post-quantum, voice pacing, sync, navigation tour)
+      - name: Start the backend (test keys) for the app-to-server contract tests
+        run: |
+          pip install -q -r backend/requirements.txt
+          V=app/src/test/resources/pq/vectors.json
+          export BS_PQ_KEM_SEED=$(python -c "import json;print(json.load(open('$V'))['kem_seed'])")
+          export BS_PQ_SIG_SEED=$(python -c "import json;print(json.load(open('$V'))['sig_seed'])")
+          echo "BS_PQ_PINNED=$(python -c "import json;print(json.load(open('$V'))['sig_public'])")" >> "$GITHUB_ENV"
+          (cd backend && nohup uvicorn app.main:app --host 127.0.0.1 --port 8080 > ../backend-server.txt 2>&1 &)
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:8080/healthz && break; sleep 1; done
+      - name: Unit tests (NLU, templates, post-quantum, voice pacing, sync, navigation tour, live backend contract)
+        env:
+          BS_API_URL: http://127.0.0.1:8080/v1/
         run: ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee android-tests.txt; exit ${PIPESTATUS[0]}
       - name: Post-quantum interop (Kotlin seals, Python opens)
         if: always()
         run: |
-          pip install -q "cryptography>=51" pydantic pydantic-settings fastapi httpx
           cd backend && python tests/pq_interop.py ../app/src/test/resources/pq/vectors.json ../app/build/pq-interop/envelope.json 2>&1 | tee ../pq-interop.txt; exit ${PIPESTATUS[0]}
       - name: Release APK
         if: always()
@@ -60,7 +70,7 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk out/BoloSahayak-v2.apk 2>/dev/null || true
-          cp android-*.txt pq-interop.txt out/ 2>/dev/null || true
+          cp android-*.txt pq-interop.txt backend-server.txt out/ 2>/dev/null || true
           (cd app/build/test-results/testDebugUnitTest 2>/dev/null && zip -qr ../../../../out/test-results.zip .) || true
           ls -la out
       - uses: actions/upload-artifact@v4

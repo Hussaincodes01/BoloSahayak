@@ -76,6 +76,7 @@ class Conversation:
         self.acked = False
         self.turns = 0
         self.flags: list[str] = []
+        self.live_handle: str | None = None   # Gemini Live session-resumption handle (natural voice)
         self.last_seen = time.time()
         self._prefix = secrets.token_hex(2)
         self._n = 0

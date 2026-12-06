@@ -37,7 +37,7 @@ class DraftTemplatesTest {
     }
 
     @Test fun valuesAreCleaned() {
-        assertEquals("SBI [link]", DraftTemplates.clean("bank", "S​BI evil.xyz/pay"))
+        assertEquals("SBI [link]", DraftTemplates.clean("bank", "S\u200bBI evil.xyz/pay"))
         assertFalse(DraftTemplates.clean("story", "<script>").contains("<"))
     }
 }

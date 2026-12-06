@@ -56,6 +56,7 @@ async def config(response: Response, lang: str = Query("hi", max_length=10), svc
     response.headers["Cache-Control"] = "public, max-age=3600"
     return AgentConfig(
         version=svc.settings.version,
+        live_voice=bool(svc.settings.gemini_api_key),
         helplines=[Helpline(number=n, name=hn if hi else en, description=hd if hi else ed, category=c)
                    for n, en, hn, ed, hd, c in HELPLINES],
         links=LINKS,

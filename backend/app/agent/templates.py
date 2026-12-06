@@ -25,7 +25,8 @@ _KEY = re.compile(r"\{([a-z_]+)\}")
 def library() -> list[dict]:
     data = json.loads(PATH.read_text(encoding="utf-8"))
     out = [t for t in data["templates"] if allowed_destination(t["channel"], t["to"])]
-    assert len(out) == len(data["templates"]), "a template points at a destination that is not allow-listed"
+    if len(out) != len(data["templates"]):
+        raise ValueError("a template points at a destination that is not allow-listed")
     return out
 
 

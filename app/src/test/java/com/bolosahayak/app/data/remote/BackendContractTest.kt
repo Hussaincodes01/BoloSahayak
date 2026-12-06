@@ -13,6 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /**
  * Checks that a backend speaks the app's API contract, using the app's own Retrofit and WebSocket code.
@@ -20,6 +22,8 @@ import org.junit.Test
  *
  *   BS_API_URL=http://127.0.0.1:8080/v1/ ./gradlew :app:testDebugUnitTest --tests '*BackendContractTest*'
  */
+@RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
+@Config(sdk = [35])
 class BackendContractTest {
     private val baseUrl: String? = System.getenv("BS_API_URL")?.let { if (it.endsWith("/")) it else "$it/" }
     private val tokens = TokenHolder().apply { installId = "contract-test" }
@@ -35,12 +39,38 @@ class BackendContractTest {
     }
 
     @Test fun casesRoundTrip() = runBlocking {
-        val dto = CaseUpsertDto("Fraud", "hi-IN", "Open", mapOf("amount" to "₹5,000"), null, 1L, "contract-test")
+        val dto = CaseUpsertDto(agent = "Fraud", lang = "hi-IN", status = "Open", slots = mapOf("amount" to "₹5,000"), createdAt = 1L, deviceInstallId = "contract-test")
         val id = api.createCase(dto).id
         assertTrue(id.isNotBlank())
         api.updateCase(id, dto.copy(status = "Done"))
         assertEquals("Done", api.getCase(id).status)
         assertTrue(api.document(id, DocumentRequest()).text.isNotBlank())
+    }
+
+    /** The case travels in the post-quantum envelope; CI starts the server with the test keys and pins their signer. */
+    @Test fun sealedCaseRoundTrip() = runBlocking {
+        val pinned = System.getenv("BS_PQ_PINNED").orEmpty()
+        val keys = PqKeyStore(api, pinned).get()
+        assertTrue("server keys must verify against the pinned ML-DSA key", keys != null)
+        val sealed = com.bolosahayak.app.core.crypto.PqEnvelope.seal(
+            keys!!, """{"pnr":"452 136 7890"}""".toByteArray(), com.bolosahayak.app.core.crypto.PqEnvelope.aad("case", "contract-test"),
+        )
+        val id = api.createCase(CaseUpsertDto(agent = "Rail", lang = "hi-IN", status = "Open", sealed = sealed, createdAt = 1L, deviceInstallId = "contract-test")).id
+        assertEquals(mapOf("pnr" to "452 136 7890"), api.getCase(id).slots)
+    }
+
+    @Test fun draftsArriveAtTheEnd() = runBlocking {
+        val session = ProxyAssistantRepository(client, baseUrl!!).open(Topic.Rail, Language.English, opening = null)
+        withTimeout(10_000) { session.state.first { it.connected } }
+        for (answer in listOf("No water in coach B2", "4521367890", "yes", "B2 34")) {
+            if (session.state.value.complete) break
+            val before = session.state.value.items.size
+            session.send(answer)
+            withTimeout(10_000) { session.state.first { !it.agentTyping && it.items.size > before + 1 } }
+        }
+        val st = withTimeout(10_000) { session.state.first { it.complete } }
+        assertTrue(st.items.any { it is ChatItem.Draft && it.channel == "sms" && it.to == "139" })
+        session.close()
     }
 
     @Test fun reportAndLiveToken() = runBlocking {

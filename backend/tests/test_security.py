@@ -57,8 +57,8 @@ def test_model_is_not_used_on_steering_text():
 
 
 def test_clean_value_strips_invisible_markup_and_links():
-    v = guard.clean_value("bank", "S​BI <script>x</script> visit evil.xyz/pay")
-    assert "​" not in v and "<" not in v and "evil.xyz" not in v
+    v = guard.clean_value("bank", "S\u200bBI <script>x</script> visit evil.xyz/pay")
+    assert "\u200b" not in v and "<" not in v and "evil.xyz" not in v
     assert guard.clean_value("scammer", "call from bit.ly/abc") == "call from bit.ly/abc"  # evidence is kept
     assert len(guard.clean_value("story", "a" * 5000)) == 600
 
