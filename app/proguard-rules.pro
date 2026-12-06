@@ -18,3 +18,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Bouncy Castle post-quantum primitives used by PqEnvelope (ML-KEM-768, ML-DSA-65, X25519, HKDF).
+-keep class org.bouncycastle.pqc.crypto.mlkem.** { *; }
+-keep class org.bouncycastle.pqc.crypto.mldsa.** { *; }

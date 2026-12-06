@@ -58,10 +58,16 @@ jobs:
         env:
           BS_API_URL: http://127.0.0.1:8080/v1/
         run: ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee android-tests.txt; exit ${PIPESTATUS[0]}
+      - name: Screenshots of every screen (Robolectric tour)
+        if: always()
+        continue-on-error: true
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests '*NavigationTourTest*' -Droborazzi.test.record=true > tour.txt 2>&1 || true
+          (cd app/build/outputs/roborazzi 2>/dev/null && zip -qr ../../../../tour-screens.zip .) || true
       - name: Post-quantum interop (Kotlin seals, Python opens)
         if: always()
         run: |
-          cd backend && python tests/pq_interop.py ../app/src/test/resources/pq/vectors.json ../app/build/pq-interop/envelope.json 2>&1 | tee ../pq-interop.txt; exit ${PIPESTATUS[0]}
+          cd backend && PYTHONPATH=. python tests/pq_interop.py ../app/src/test/resources/pq/vectors.json ../app/build/pq-interop/envelope.json 2>&1 | tee ../pq-interop.txt; exit ${PIPESTATUS[0]}
       - name: Release APK
         if: always()
         run: ./gradlew --no-daemon :app:assembleRelease 2>&1 | tee android-build.txt; exit ${PIPESTATUS[0]}
@@ -70,7 +76,7 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk out/BoloSahayak-v2.apk 2>/dev/null || true
-          cp android-*.txt pq-interop.txt backend-server.txt out/ 2>/dev/null || true
+          cp android-*.txt pq-interop.txt backend-server.txt tour-screens.zip out/ 2>/dev/null || true
           (cd app/build/test-results/testDebugUnitTest 2>/dev/null && zip -qr ../../../../out/test-results.zip .) || true
           ls -la out
       - uses: actions/upload-artifact@v4

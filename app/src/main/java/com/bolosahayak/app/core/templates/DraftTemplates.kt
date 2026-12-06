@@ -17,8 +17,9 @@ import kotlinx.serialization.json.jsonPrimitive
 object DraftTemplates {
     private val helplines = setOf("1930", "14447", "139", "112", "181", "182", "1098", "155260")
     private val officialHosts = listOf("cybercrime.gov.in", "pmfby.gov.in", "railmadad.indianrailways.gov.in", "sancharsaathi.gov.in", "rbi.org.in", "npci.org.in", "indianrailways.gov.in")
-    private val optional = Regex("""\[\[(.*?)]]""", RegexOption.DOT_MATCHES_ALL)
-    private val key = Regex("""\{([a-z_]+)}""")
+    // Braces and brackets fully escaped: Android's ICU regex engine rejects a lone "}" that desktop Java accepts.
+    private val optional = Regex("""\[\[(.*?)\]\]""", RegexOption.DOT_MATCHES_ALL)
+    private val key = Regex("""\{([a-z_]+)\}""")
 
     @Volatile private var cached: List<JsonObject>? = null
 

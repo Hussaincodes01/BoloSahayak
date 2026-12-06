@@ -108,6 +108,14 @@ kotlin {
     }
 }
 
+// Robolectric brings a newer Bouncy Castle onto the unit-test classpath, where the ML-KEM/ML-DSA classes moved
+// package. Tests must run the same Bouncy Castle the app ships.
+configurations.configureEach {
+    if (name.contains("UnitTest", ignoreCase = true)) {
+        resolutionStrategy.force("org.bouncycastle:bcprov-jdk18on:${libs.versions.bouncycastle.get()}")
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
