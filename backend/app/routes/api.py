@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import time
 
@@ -13,11 +14,12 @@ from ..agent.topics import TOPICS
 from ..crypto import new_otp, new_token, same, sha256
 from ..deps import Identity, Services, identity, limit, owner, services, signed_in
 from ..integrations import mint_live_token, send_otp_sms, verify_google_id_token
-from ..schemas import (PQPublicKeys, AgentConfig, AgentPack, AuthResponse, CaseRef, CaseUpsert, DeleteAccount, Document, DocumentRequest,
+from ..schemas import (PQPublicKeys, TtsRequest, AgentConfig, AgentPack, AuthResponse, CaseRef, CaseUpsert, DeleteAccount, Document, DocumentRequest,
                        GoogleSignIn, Helpline, LiveToken, LiveTokenRequest, OtpRequest, OtpRequestResponse, OtpVerify, Report,
                        SlotSchema, UpdateProfile, User)
 
 router = APIRouter(prefix="/v1")
+log = logging.getLogger("bs.api")
 
 
 def now_ms() -> int:
@@ -51,12 +53,13 @@ async def keys(response: Response, svc: Services = Depends(services)):
 
 
 @router.get("/config", response_model=AgentConfig)
-async def config(response: Response, lang: str = Query("hi", max_length=10), svc: Services = Depends(services)):
+async def config(request: Request, response: Response, lang: str = Query("hi", max_length=10), svc: Services = Depends(services)):
     hi = lang.lower().startswith("hi")
     response.headers["Cache-Control"] = "public, max-age=3600"
     return AgentConfig(
         version=svc.settings.version,
         live_voice=bool(svc.settings.gemini_api_key) and svc.settings.live_voice,
+        tts_voice=request.app.state.tts is not None,
         helplines=[Helpline(number=n, name=hn if hi else en, description=hd if hi else ed, category=c)
                    for n, en, hn, ed, hd, c in HELPLINES],
         links=LINKS,
@@ -269,6 +272,25 @@ async def delete_me(body: DeleteAccount, ident: Identity = Depends(owner), svc: 
     if ident.user_id:
         await svc.store.delete_tokens_for(ident.user_id)
         await svc.store.delete_user(ident.user_id)
+
+
+# ------------------------------------------------------------------ natural speaking voice
+
+@router.post("/tts")
+async def tts(body: TtsRequest, request: Request, ident: Identity = Depends(owner), svc: Services = Depends(services)):
+    """Speaks one of Sahayak's replies with Gemini TTS. 24 kHz mono WAV. The phone falls back to its own voice on error."""
+    engine = request.app.state.tts
+    if engine is None:
+        raise HTTPException(503, "Natural voice is off")
+    limit(svc, f"tts:{ident.owner_key}", 150, 3600)
+    if nlu.contains_secret(body.text):
+        raise HTTPException(400, "Not speaking a secret code")
+    try:
+        audio = await engine.speak(body.text, body.lang, body.voice)
+    except Exception as e:  # noqa: BLE001
+        log.warning("tts failed: %s: %s", type(e).__name__, str(e)[:160])
+        raise HTTPException(502, "Voice unavailable") from e
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 # ------------------------------------------------------------------ live voice token

@@ -61,7 +61,7 @@ class LiveAssistantSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionId = java.util.UUID.randomUUID().toString()
-    private val player = PcmPlayer { _voice.value = it }
+    private val player = PcmPlayer(onLevel = { _voice.value = it })
     private var recorder: MicStreamer? = null
     @Volatile private var socket: WebSocket? = null
     @Volatile private var opened = false
@@ -208,9 +208,8 @@ private class MicStreamer(private val scope: CoroutineScope, private val onChunk
 }
 
 /** Plays 24 kHz mono 16-bit PCM as it streams in and reports how loud it is, for the glass bubble. */
-private class PcmPlayer(private val onLevel: (Float) -> Unit) {
+internal class PcmPlayer(private val rate: Int = 24_000, private val onLevel: (Float) -> Unit) {
     private val queue = LinkedBlockingQueue<ByteArray>()
-    private val rate = 24_000
     private val track: AudioTrack = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -229,6 +228,13 @@ private class PcmPlayer(private val onLevel: (Float) -> Unit) {
     }.apply { name = "bs-voice"; isDaemon = true; start() }
 
     fun play(pcm: ByteArray) { if (alive && pcm.size % 2 == 0) queue.offer(pcm) }
+
+    /** True while queued audio is still waiting to be played. */
+    val pending: Boolean get() = queue.isNotEmpty()
+
+    fun setSpeed(speed: Float) {
+        runCatching { track.playbackParams = track.playbackParams.setSpeed(speed.coerceIn(0.6f, 1.6f)) }
+    }
 
     /** Stop talking now: drop what is queued and what the speaker still holds. */
     fun flush() {

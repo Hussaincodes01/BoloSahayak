@@ -61,6 +61,8 @@ data class AgentConfigDto(
     val version: String,
     /** The server can run natural voice (Gemini Live native audio at /v1/live). */
     @SerialName("live_voice") val liveVoice: Boolean = false,
+    /** The server can speak replies with Gemini text-to-speech (POST /v1/tts). */
+    @SerialName("tts_voice") val ttsVoice: Boolean = false,
     val helplines: List<HelplineDto> = emptyList(),
     val links: Map<String, String> = emptyMap(),
     val agents: List<AgentPackDto> = emptyList(),
@@ -143,3 +145,5 @@ data class PqKeysDto(
 )
 
 @Serializable data class ClientTurnDto(val type: String, val text: String? = null, val key: String? = null, val value: String? = null)
+
+@Serializable data class TtsRequestDto(val text: String, val lang: String, val voice: String)

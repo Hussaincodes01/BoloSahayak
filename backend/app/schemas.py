@@ -105,6 +105,8 @@ class AgentConfig(BaseModel):
     version: str
     # True when the server can run natural voice (Gemini Live native audio at /v1/live).
     live_voice: bool = False
+    # True when the server can speak replies with Gemini text-to-speech (POST /v1/tts).
+    tts_voice: bool = False
     helplines: list[Helpline]
     links: dict[str, str]
     agents: list[AgentPack]
@@ -168,3 +170,9 @@ class Report(BaseModel):
     reason: Literal["unsafe_advice", "wrong_number", "offensive", "asked_private", "other"]
     comment: str = Field(default="", max_length=1000)
     model_version: str = Field(default="", max_length=40)
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=600)
+    lang: str = Field(default="hi-IN", max_length=10)
+    voice: Literal["female", "male"] = "female"

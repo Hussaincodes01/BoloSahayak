@@ -55,6 +55,10 @@ object ServiceLocator {
         private set
     lateinit var feedback: FeedbackRepository
         private set
+
+    /** Sahayak's Gemini speaking voice, when the connected server offers it; null = the phone's own voice. */
+    @Volatile var cloudVoice: com.bolosahayak.app.data.remote.CloudVoice? = null
+        private set
     lateinit var connectivity: ConnectivityObserver
         private set
 
@@ -117,7 +121,10 @@ object ServiceLocator {
                 launch { connectivity.online.collect { online -> if (online) caseRepo.refresh() } }
                 profiles.refresh()
                 // Natural voice is used only when the server says it can run it.
-                runCatching { api.config(settings.current().language.tag.substringBefore('-')) }.onSuccess { proxy.liveVoice = it.liveVoice }
+                runCatching { api.config(settings.current().language.tag.substringBefore('-')) }.onSuccess {
+                    proxy.liveVoice = it.liveVoice
+                    if (it.ttsVoice) cloudVoice = com.bolosahayak.app.data.remote.CloudVoice(api)
+                }
             }
         }
     }

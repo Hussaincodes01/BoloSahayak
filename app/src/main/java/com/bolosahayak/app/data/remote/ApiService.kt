@@ -20,6 +20,9 @@ interface ApiService {
     /** Post-quantum public keys, signed with ML-DSA-65; checked against the key pinned in the app. */
     @GET("keys") suspend fun keys(): PqKeysDto
 
+    /** Sahayak's reply spoken by Gemini TTS: 24 kHz mono 16-bit WAV. */
+    @POST("tts") suspend fun tts(@Body body: TtsRequestDto): okhttp3.ResponseBody
+
     @GET("config") suspend fun config(@Query("lang") lang: String): AgentConfigDto
 
     /** Case service: saved only when the user chooses to; returns an anonymous case id. */

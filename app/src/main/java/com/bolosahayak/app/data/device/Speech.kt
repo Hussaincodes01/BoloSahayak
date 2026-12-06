@@ -8,7 +8,15 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -112,6 +120,18 @@ class Speaker(context: Context) {
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
     private val _pulse = MutableStateFlow(0L)
     val pulse: StateFlow<Long> = _pulse.asStateFlow()
+
+    /** True from the moment speak() is called until the reply has finished (including fetching the voice). */
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /** Real loudness of the Gemini voice (0..1); 0 with the phone's voice, which reports words via [pulse]. */
+    private val _level = MutableStateFlow(0f)
+    val level: StateFlow<Float> = _level.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var cloudJob: Job? = null
+    @Volatile private var cloudPlayer: com.bolosahayak.app.data.remote.PcmPlayer? = null
     private var ready = false
     private var turn = 0
     private var lastUtterance: String? = null
@@ -128,7 +148,17 @@ class Speaker(context: Context) {
             }
 
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == lastUtterance) _speaking.value = false
+                if (utteranceId == lastUtterance) {
+                    _speaking.value = false
+                    _busy.value = false
+                }
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                if (utteranceId == lastUtterance) {
+                    _speaking.value = false
+                    _busy.value = false
+                }
             }
 
             override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
@@ -138,26 +168,82 @@ class Speaker(context: Context) {
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 _speaking.value = false
+                _busy.value = false
             }
         })
     }
 
-    /** [male] picks a male on-device voice when one exists, else lowers the pitch (Arjun vs Asha). */
+    /**
+     * Speaks with Sahayak's Gemini voice when the server offers it (natural, warm, real pauses and sighs),
+     * otherwise with the best voice installed on the phone. [male] picks the male voice.
+     */
     fun speak(text: String, languageTag: String, rate: Float = 1f, male: Boolean = false, natural: Boolean = true) {
-        if (!ready) return
+        stop()
+        _busy.value = true
+        val cloud = if (natural) com.bolosahayak.app.di.ServiceLocator.cloudVoice else null
+        if (cloud == null) {
+            speakOnPhone(text, languageTag, rate, male, natural)
+            return
+        }
+        val myTurn = ++turn
+        cloudJob = scope.launch {
+            val played = runCatching {
+                val (pcm, sampleRate) = cloud.fetch(text, languageTag, male)
+                if (turn == myTurn) playCloud(pcm, sampleRate, rate)
+            }.isSuccess
+            // No network, server busy, quota used up: say it with the phone's voice instead of staying silent.
+            if (!played && isActive && turn == myTurn) withContext(Dispatchers.Main) { speakOnPhone(text, languageTag, rate, male, natural) }
+        }
+    }
+
+    private suspend fun playCloud(pcm: ByteArray, sampleRate: Int, rate: Float) {
+        val player = com.bolosahayak.app.data.remote.PcmPlayer(sampleRate) { _level.value = it }
+        cloudPlayer = player
+        try {
+            if (rate != 1f) player.setSpeed(rate)
+            _speaking.value = true
+            val chunk = sampleRate / 10 * 2 // 100 ms
+            var i = 0
+            while (i < pcm.size) {
+                val end = minOf(pcm.size, i + chunk)
+                player.play(pcm.copyOfRange(i, end - (end - i) % 2))
+                i = end
+            }
+            val seconds = pcm.size / 2.0 / sampleRate / rate
+            kotlinx.coroutines.delay((seconds * 1000).toLong() + 300)
+            while (player.pending) kotlinx.coroutines.delay(50)
+        } finally {
+            player.release()
+            if (cloudPlayer === player) cloudPlayer = null
+            _level.value = 0f
+            _speaking.value = false
+            _busy.value = false
+        }
+    }
+
+    private fun speakOnPhone(text: String, languageTag: String, rate: Float, male: Boolean, natural: Boolean) {
+        if (!ready) {
+            _busy.value = false
+            return
+        }
         val locale = Locale.forLanguageTag(languageTag)
         if (tts.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) tts.language = locale
         val voice = runCatching {
-            val voices = tts.voices?.filter { it.locale.language == locale.language }.orEmpty()
-            // Prefer the highest-quality voice the phone has (network "neural" voices sound most human).
+            val voices = tts.voices?.filter { it.locale.language == locale.language && "notInstalled" !in it.features }.orEmpty()
+            // The best voice the phone has: highest quality first, and Google's network (neural) voices over
+            // the older on-device ones when both exist. They fall back to on-device speech when offline.
             voices.filter { v -> v.name.contains("male", true) && (male != v.name.contains("female", true)) }.maxByOrNull { it.quality }
-                ?: voices.filter { !it.isNetworkConnectionRequired }.maxByOrNull { it.quality }
+                ?: voices.maxWithOrNull(compareBy({ it.quality }, { if (it.isNetworkConnectionRequired) 1 else 0 }, { -it.latency }))
         }.getOrNull()
         if (voice != null) runCatching { tts.voice = voice }
         val basePitch = if (male && voice == null) 0.82f else 1f
         tts.stop()
         turn++
         val parts = if (natural) Humanize.plan(text, languageTag, turn) else listOf(Humanize.Part.Say(text))
+        if (parts.isEmpty()) {
+            _busy.value = false
+            return
+        }
         parts.forEachIndexed { i, part ->
             val id = "bs-$turn-$i"
             if (i == parts.lastIndex) lastUtterance = id
@@ -174,12 +260,20 @@ class Speaker(context: Context) {
     }
 
     fun stop() {
+        turn++
+        cloudJob?.cancel()
+        cloudJob = null
+        cloudPlayer?.let { it.flush(); it.release() }
+        cloudPlayer = null
         tts.stop()
+        _level.value = 0f
         _speaking.value = false
+        _busy.value = false
     }
 
     fun shutdown() {
-        tts.stop()
+        stop()
+        scope.cancel()
         tts.shutdown()
     }
 

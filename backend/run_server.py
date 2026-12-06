@@ -46,6 +46,7 @@ GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey"
 # Natural-voice models, best first. Each is tried with a real 1-second conversation; the first that answers wins.
 LIVE_MODELS = ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview",
                "gemini-2.5-flash-native-audio-preview-09-2025"]
+TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
 TEXT_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"]
 
 
@@ -175,6 +176,20 @@ def try_live(key: str, model: str) -> str | None:
         return explain(e)
 
 
+def try_tts(key: str, model: str) -> str | None:
+    """Speaks one short line with this TTS model. None = works."""
+    import asyncio
+
+    sys.path.insert(0, str(HERE))
+    from app.voice_tts import Tts
+
+    try:
+        audio = asyncio.run(Tts(key, model, timeout_s=25).speak("Namaste, main Sahayak hoon.", "hi"))
+        return None if len(audio) > 2000 else "empty audio"
+    except Exception as e:  # noqa: BLE001
+        return explain(e)
+
+
 def check_gemini(env: dict[str, str]) -> bool:
     """Checks the key and picks models this key can really use. Never stops the server: without Gemini it still works."""
     key = env.get("BS_GEMINI_API_KEY")
@@ -218,11 +233,26 @@ def check_gemini(env: dict[str, str]) -> bool:
         env["BS_GEMINI_LIVE_MODEL"] = live
     else:
         env.pop("BS_GEMINI_LIVE_MODEL", None)
+
+    # Natural speaking voice for the normal chat (replaces the phone's built-in voice).
+    tts = None
+    for m in [m for m in TTS_MODELS if m in names] or TTS_MODELS[:1]:
+        say(f"  trying speaking voice with {m}…")
+        problem = try_tts(key, m)
+        if problem is None:
+            tts = m
+            break
+        say(f"    ✗ {problem}", "y")
+    if tts:
+        env["BS_GEMINI_TTS_MODEL"] = tts
+    else:
+        env.pop("BS_GEMINI_TTS_MODEL", None)
+    say(f"  Speaking voice: {tts or 'off (phone voice)'}", "g" if tts else "y")
     say(f"  Gemini · understanding: {text or 'off'} · natural voice: {live or 'off (phone voice)'}", "g" if live else "y")
     if not live and candidates:
         say("  Natural voice needs a Live model your key can use. Check https://aistudio.google.com/live with the same", "y")
         say("  Google account; if it works there but not here, send me the lines above.", "y")
-    return bool(text or live)
+    return bool(text or live or tts)
 
 
 # ------------------------------------------------------------------ 4. the server
@@ -234,6 +264,8 @@ def start_server(env: dict[str, str], port: int, gemini_ok: bool) -> subprocess.
         run_env.pop("BS_GEMINI_API_KEY", None)
     if not env.get("BS_GEMINI_LIVE_MODEL"):
         run_env["BS_LIVE_VOICE"] = "false"
+    if not env.get("BS_GEMINI_TTS_MODEL"):
+        run_env["BS_TTS_VOICE"] = "false"
     run_env.update({
         "BS_ENV": "dev",                  # own-PC mode: no SMS service; login codes are printed in this window
         "BS_DEV_OTP_CODE": "",            # a fresh random code for every login (never a fixed one on the internet)
@@ -337,7 +369,7 @@ def start_tunnel(port: int) -> tuple[subprocess.Popen, str]:
 
 # ------------------------------------------------------------------ 6. how to connect
 
-def show_connect(url: str, gemini_ok: bool, live: bool) -> None:
+def show_connect(url: str, gemini_ok: bool, live: bool, tts: bool = False) -> None:
     connect = url + "/connect"
     say()
     say("━" * 64, "o")
@@ -363,7 +395,7 @@ def show_connect(url: str, gemini_ok: bool, live: bool) -> None:
     say('   3. Tap "Open in BoloSahayak" → Connect.')
     say()
     say(f"  API for the app:  {url}/v1/")
-    say(f"  Gemini:           {'on' if gemini_ok else 'off'}   ·   natural voice: {'on' if live else 'off (phone voice)'}")
+    say(f"  Gemini:           {'on' if gemini_ok else 'off'}   ·   speaking voice: {'Gemini' if tts else 'phone'}   ·   live voice: {'on' if live else 'off'}")
     say("  Login codes:      no SMS needed. Use 'Continue as guest', or get the code printed below.")
     say("  The address changes each time you start the server: scan the new QR code then.", "y")
     say("  Stop with Ctrl+C.")
@@ -404,7 +436,7 @@ def main() -> None:
         say(f"  adb shell am start -a android.intent.action.VIEW -d \"bolosahayak://server?url=http%3A%2F%2F10.0.2.2%3A{args.port}\"")
     else:
         tunnel, url = start_tunnel(args.port)
-        show_connect(url, gemini_ok, live)
+        show_connect(url, gemini_ok, live, bool(env.get('BS_GEMINI_TTS_MODEL')))
     try:
         while True:
             time.sleep(2)
@@ -414,7 +446,7 @@ def main() -> None:
             if tunnel is not None and tunnel.poll() is not None:
                 say("The tunnel dropped. Opening a new one (the address will change)…", "y")
                 tunnel, url = start_tunnel(args.port)
-                show_connect(url, gemini_ok, live)
+                show_connect(url, gemini_ok, live, bool(env.get('BS_GEMINI_TTS_MODEL')))
     except KeyboardInterrupt:
         say("\nStopping…")
     finally:

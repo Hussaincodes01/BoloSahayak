@@ -1,5 +1,6 @@
 package com.bolosahayak.app.feature.assistant
 
+import androidx.compose.runtime.mutableIntStateOf
 import com.bolosahayak.app.core.designsystem.components.rememberVoiceLevel
 import com.bolosahayak.app.core.designsystem.components.GlassBubble
 import androidx.compose.foundation.BorderStroke
@@ -158,8 +159,14 @@ fun ChatScreen(
     val liveLevel by (session.voiceLevel ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0f) }).collectAsState()
     val liveMic by (session.micOn ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     val listening = if (live) liveMic else speechState is SpeechState.Listening
+    val speaking by speaker.speaking.collectAsState()
+    val speakerBusy by speaker.busy.collectAsState()
+    // Hands-free conversation: after Sahayak finishes talking, the mic opens again by itself. Tapping the mic
+    // while it listens pauses this; two silent turns in a row pause it too (so it doesn't listen forever).
+    var handsFree by rememberSaveable { mutableStateOf(!typing) }
+    var silentTurns by remember { mutableIntStateOf(0) }
     val askMic = rememberMicPermission { granted ->
-        if (!granted) onMicDenied()
+        if (!granted) { handsFree = false; onMicDenied() }
         else if (live) session.setMicStreaming(true)
         else if (speech.isAvailable) speech.start(language.tag)
         else session.answerWithSample()
@@ -176,10 +183,25 @@ fun ChatScreen(
     LaunchedEffect(Unit) { VoiceSessionService.stopRequests.collect { speech.cancel(); speaker.stop() } }
     LaunchedEffect(speechState) {
         when (val s = speechState) {
-            is SpeechState.Final -> { session.send(s.text); speech.reset() }
-            is SpeechState.Failed -> { speech.reset(); if (!s.noMatch) session.answerWithSample() }
+            is SpeechState.Final -> { silentTurns = 0; session.send(s.text); speech.reset() }
+            is SpeechState.Failed -> {
+                speech.reset()
+                if (s.noMatch) { if (++silentTurns >= 2) handsFree = false } else session.answerWithSample()
+            }
             else -> Unit
         }
+    }
+    // Turn-taking: listen whenever it's the user's turn (nobody speaking, no reply on its way).
+    LaunchedEffect(handsFree, typingMode, live, speakerBusy, state.agentTyping, speechState, state.complete, state.connected, showEmergency) {
+        if (!handsFree || typingMode || live || state.complete || !state.connected || showEmergency) return@LaunchedEffect
+        if (speakerBusy || state.agentTyping || speechState !is SpeechState.Idle) return@LaunchedEffect
+        if (!context.hasMic() || !speech.isAvailable) return@LaunchedEffect
+        kotlinx.coroutines.delay(500) // a breath after Sahayak stops, so it never hears its own voice
+        if (!speaker.busy.value && !state.agentTyping && speech.state.value is SpeechState.Idle) speech.start(language.tag)
+    }
+    // Natural voice (Gemini Live) is full duplex: keep the mic open for the whole conversation.
+    LaunchedEffect(live, typingMode) {
+        if (live && !typingMode && handsFree && context.hasMic()) session.setMicStreaming(true)
     }
     // 29 Safety stop: drop the audio, buzz, and show the inline notice the session added.
     LaunchedEffect(state.safetyStop) {
@@ -239,10 +261,10 @@ fun ChatScreen(
         },
         footer = {
             // Voice mode: the glass bubble ripples with Sahayak's voice and with the user's microphone.
-            val speaking by speaker.speaking.collectAsState()
             val pulse by speaker.pulse.collectAsState()
-            val ttsLevel = rememberVoiceLevel(pulse, speaking)
-            val voiceLevel = if (live) liveLevel else ttsLevel
+            val cloudLevel by speaker.level.collectAsState()
+            val ttsLevel = rememberVoiceLevel(pulse, speaking && cloudLevel == 0f)
+            val voiceLevel = if (live) liveLevel else maxOf(ttsLevel, cloudLevel)
             AnimatedVisibility(
                 visible = !typingMode && (live || speaking || listening || state.agentTyping),
                 enter = fadeIn() + expandVertically(),
@@ -254,23 +276,36 @@ fun ChatScreen(
                         speakLevel = voiceLevel,
                         listenLevel = if (listening) (speechState as? SpeechState.Listening)?.level ?: 0.25f else 0f,
                         thinking = state.agentTyping,
-                        modifier = Modifier.pressable(haptic = true) { if (live) session.setMicStreaming(!liveMic) else speaker.stop() },
+                        // Tap the bubble to interrupt Sahayak; with hands-free on, the mic opens right after.
+                        modifier = Modifier.pressable(haptic = true) {
+                            if (live) session.setMicStreaming(!liveMic) else { handsFree = true; silentTurns = 0; speaker.stop() }
+                        },
                     )
                 }
             }
             InputBar(
                 value = typed,
-                onValueChange = { typed = it },
+                onValueChange = {
+                    typed = it
+                    // Typing means the user wants to write: pause the hands-free mic until they tap it again.
+                    if (it.isNotEmpty() && handsFree && !live) { handsFree = false; speech.cancel() }
+                },
                 editable = true,
                 autoFocus = typingMode,
-                placeholder = if (typingMode) "Type here…" else "Bolo ya likho…",
+                placeholder = when {
+                    typingMode -> "Type here…"
+                    !handsFree && !live -> "Mic paused · tap the mic to talk"
+                    else -> "Bolo ya likho…"
+                },
                 listening = listening,
                 level = (speechState as? SpeechState.Listening)?.level ?: 1f,
                 onMicClick = {
                     typingMode = false
                     speaker.stop()
-                    if (live) { if (liveMic) session.setMicStreaming(false) else askMic() }
-                    else if (listening) speech.stop() else if (context.hasMic() && !speech.isAvailable) session.answerWithSample() else askMic()
+                    if (live) { handsFree = !liveMic; if (liveMic) session.setMicStreaming(false) else askMic() }
+                    else if (listening) speech.stop() // "I'm done": send what was heard; the mic reopens after the reply
+                    else if (context.hasMic() && speech.isAvailable) { handsFree = true; silentTurns = 0; askMic() }
+                    else if (context.hasMic() && !speech.isAvailable) session.answerWithSample() else askMic()
                 },
                 onSend = { text ->
                     session.send(text)

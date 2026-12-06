@@ -55,3 +55,20 @@ def test_fingerprint_matches_published_key():
     doc = k.published()
     fp = base64.urlsafe_b64encode(hashlib.sha256(pq.unb64(doc["sig_pub"])).digest()).decode().rstrip("=")
     assert k.fingerprint() == "sha256:" + fp and pq.verify(pq.unb64(doc["sig_pub"]), doc)
+
+
+def test_tts_endpoint_with_fake_engine(client):
+    from app.voice_tts import prepare, wav
+
+    class FakeTts:
+        async def speak(self, text, lang, voice):
+            return wav(b"\x00\x00" * 2400)
+
+    assert client.post("/v1/tts", json={"text": "Namaste"}, headers=H()).status_code == 503  # off without a key
+    client.app.state.tts = FakeTts()
+    r = client.post("/v1/tts", json={"text": "Kitne paise gaye?", "voice": "female"}, headers=H())
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content[:4] == b"RIFF"
+    assert client.post("/v1/tts", json={"text": "mera OTP 482913 hai"}, headers=H()).status_code == 400
+    assert client.post("/v1/tts", json={"text": "x" * 601}, headers=H()).status_code == 422
+    assert client.get("/v1/config", headers=H()).json()["tts_voice"] is True
+    assert prepare("Oh… yeh sunke bura laga.", tags=True) == "<sigh> Oh <short pause> yeh sunke bura laga."

@@ -1,4 +1,4 @@
 # Running the server on your own PC (run_server.py): the API, Gemini, and the QR code.
 -r requirements.txt
-google-genai>=1.0
+google-genai>=2.25
 qrcode[pil]>=7.4

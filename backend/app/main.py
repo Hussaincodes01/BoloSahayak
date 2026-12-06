@@ -51,6 +51,11 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.state.services = services or build_services(settings)
     app.state.sessions = SessionRegistry(settings.session_ttl_s)
     app.state.extractor = None
+    app.state.tts = None
+    if settings.gemini_api_key and settings.tts_voice and settings.gemini_tts_model:
+        from .voice_tts import Tts
+
+        app.state.tts = Tts(settings.gemini_api_key, settings.gemini_tts_model)
     if settings.gemini_api_key:
         from .agent.extract import GeminiExtractor
 

@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     gemini_voice: str = "Aoede"
     # False when no Live model works with this key: the app then uses the phone's own voice.
     live_voice: bool = True
+    # Natural speaking voice for the standard (non-live) chat: Gemini TTS instead of the phone's built-in voice.
+    gemini_tts_model: str = "gemini-3.8-flash-tts"
+    tts_voice: bool = True
     llm_timeout_s: float = 4.0
 
     # Optional Google sign-in: the Android/web OAuth client id the ID token is issued for.
