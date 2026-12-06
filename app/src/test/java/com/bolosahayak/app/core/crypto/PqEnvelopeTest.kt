@@ -1,6 +1,5 @@
 package com.bolosahayak.app.core.crypto
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.bolosahayak.app.data.remote.Network
 import com.bolosahayak.app.data.remote.PqKeysDto
 import kotlinx.serialization.json.JsonObject
@@ -12,16 +11,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
 import java.io.File
 
 /**
  * Test vectors come from the Python server (backend/app/pq.py). The sealed envelope is written to
  * app/build/pq-interop/envelope.json, and CI opens it with the server code (backend/tests/pq_interop.py).
  */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
+/** Plain JVM test: Robolectric's android-all jar carries an old Bouncy Castle that would hide the app's one. */
 class PqEnvelopeTest {
     private val vec: JsonObject = Network.json.parseToJsonElement(
         javaClass.classLoader!!.getResource("pq/vectors.json").readText(),
@@ -43,8 +39,8 @@ class PqEnvelopeTest {
         val installId = "test-install-0001"
         val plain = """{"pnr":"452 136 7890"}"""
         val env = PqEnvelope.seal(keys, plain.toByteArray(), PqEnvelope.aad("case", installId))
-        assertEquals(1088, android.util.Base64.decode(env.ct, android.util.Base64.NO_WRAP).size)
-        assertEquals(32, android.util.Base64.decode(env.ek, android.util.Base64.NO_WRAP).size)
+        assertEquals(1088, java.util.Base64.getDecoder().decode(env.ct).size)
+        assertEquals(32, java.util.Base64.getDecoder().decode(env.ek).size)
         val out = File("build/pq-interop").apply { mkdirs() }
         val json = buildJsonObject {
             put("install_id", installId)

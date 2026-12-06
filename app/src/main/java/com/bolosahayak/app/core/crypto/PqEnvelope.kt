@@ -1,6 +1,5 @@
 package com.bolosahayak.app.core.crypto
 
-import android.util.Base64
 import com.bolosahayak.app.data.remote.EnvelopeDto
 import com.bolosahayak.app.data.remote.PqKeysDto
 import kotlinx.serialization.json.Json
@@ -37,8 +36,9 @@ object PqEnvelope {
     private val LABEL = "BS-PQ-v1".toByteArray()
     private val random = SecureRandom()
 
-    private fun b64(b: ByteArray): String = Base64.encodeToString(b, Base64.NO_WRAP)
-    private fun unb64(s: String): ByteArray = Base64.decode(s, Base64.NO_WRAP)
+    // java.util.Base64 (Android 8+), so this also runs in plain JVM tests.
+    private fun b64(b: ByteArray): String = java.util.Base64.getEncoder().encodeToString(b)
+    private fun unb64(s: String): ByteArray = java.util.Base64.getDecoder().decode(s)
 
     fun aad(purpose: String, installId: String): ByteArray = LABEL + "|$purpose|$installId".toByteArray()
 

@@ -245,3 +245,25 @@ For crop, send `photos` as `active` at the end. The app fills it with `edit_slot
 - **App Check.** Add Firebase App Check (Play Integrity) and set `TokenHolder.appCheck` in `ServiceLocator.init`.
 - **Signing key.** Replace `app/debug.keystore` with your own upload key before publishing on the Play Store.
 - **Privacy pages.** Set real privacy and terms pages and a grievance email (Play Store and IT Rules).
+
+## 8. Version 2 additions
+
+| Endpoint | What it is |
+|---|---|
+| `GET /v1/keys` | Post-quantum public keys (X25519 + ML-KEM-768), signed with ML-DSA-65. Pin the signer with `bs.pqSigningKey`. |
+| `POST /v1/cases` with `"sealed": {…}` | Case details sealed on the phone (see `app/pq.py`, `PqEnvelope.kt`); `slots` is then empty. Production refuses unsealed cases. |
+| `GET /v1/config` → `live_voice` | `true` when the server has a Gemini key and can run natural voice. |
+| `WS /v1/live?agent=&lang=&session=` | Natural voice. Binary frames: 16 kHz mono 16-bit PCM up, 24 kHz down. Text frames: the events below. Closes with 4503 when natural voice is off (the app falls back to `/v1/voice`). |
+
+New events on both sockets:
+```json
+{"type": "route", "service": "Rail"}
+{"type": "draft", "id": "draft-rail_139_sms", "template": "rail_139_sms", "channel": "sms", "to": "139",
+ "title": "SMS to 139, ready to send", "action": "Open SMS", "subject": "", "body": "WATER: PNR 4521367890, …",
+ "fields": [{"label": "PNR", "value": "452 136 7890"}], "primary": true}
+{"type": "transcript", "id": "live-a3", "role": "agent", "text": "Hmm… PNR char paanch…"}   // live only
+{"type": "interrupted"}                                                                    // live only: stop playback
+{"type": "guard", "id": "g3", "text": "I stopped that reply because it broke a safety rule."}
+```
+`channel` is `call | sms | email | web | share`. `to` is always an allow-listed helpline or official site (empty for
+email and share); the app re-checks this before any button works.

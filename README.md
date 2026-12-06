@@ -133,6 +133,19 @@ instantly on low-end phones. It adds no annotation processing (faster builds, sm
 implementations without extra setup. Screens only read interfaces, so moving to Hilt later means replacing
 `ServiceLocator` with modules, with no screen changes.
 
+## What's new in v2
+
+- **One assistant, one router.** Sahayak routes every turn to fraud, crop, rail, emergency (112) or women's help
+  (181), and can switch mid-conversation without losing what was said.
+- **One tap from the complaint.** When the details are complete, the agent picks the right templates (cybercrime field
+  sheet, UPI or card dispute letter to the bank, 139 SMS, PMFBY letter, call scripts) and shows each as a card whose one
+  button dials, opens SMS or mail with everything filled, or opens the official portal with fields ready to copy.
+- **Natural voice.** With a Gemini key on the server, Sahayak talks through Gemini's native-audio model (pauses,
+  "hmm", a sympathetic sigh, tone that follows yours). Without it, on-device speech is paced like a person talking.
+- **Glass bubble.** The listening and speaking animation is a liquid glass bubble that ripples with the voice.
+- **Guardrails, prompt-injection hardening and post-quantum encryption.** See
+  [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).
+
 ## Backend and fixes
 
 The production backend is in [`backend/`](backend/README.md) (FastAPI, Cloud Run, Firestore). The design,

@@ -80,6 +80,7 @@ jobs:
   emulator:
     # Installs the release APK on an Android 14 emulator, runs device tests, monkey-tests it and takes screenshots.
     needs: android
+    if: always() && needs.android.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

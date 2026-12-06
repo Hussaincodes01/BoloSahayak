@@ -13,8 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
 
 /**
  * Checks that a backend speaks the app's API contract, using the app's own Retrofit and WebSocket code.
@@ -22,8 +20,6 @@ import org.robolectric.annotation.Config
  *
  *   BS_API_URL=http://127.0.0.1:8080/v1/ ./gradlew :app:testDebugUnitTest --tests '*BackendContractTest*'
  */
-@RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
-@Config(sdk = [35])
 class BackendContractTest {
     private val baseUrl: String? = System.getenv("BS_API_URL")?.let { if (it.endsWith("/")) it else "$it/" }
     private val tokens = TokenHolder().apply { installId = "contract-test" }
