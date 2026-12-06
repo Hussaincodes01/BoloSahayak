@@ -1,5 +1,7 @@
 package com.bolosahayak.app.data.fake
 
+import com.bolosahayak.app.di.ServiceLocator
+import com.bolosahayak.app.core.templates.DraftTemplates
 import com.bolosahayak.app.core.nlu.RuleNlu
 import com.bolosahayak.app.data.model.ChatItem
 import com.bolosahayak.app.data.model.Language
@@ -162,7 +164,7 @@ object Scripts {
 
 private class FakeAssistantSession(
     private val script: Script,
-    language: Language,
+    private val language: Language,
     opening: String?,
 ) : AssistantSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -350,12 +352,37 @@ private class FakeAssistantSession(
         }
         delay(400)
         if (next == null) {
+            addDrafts()
             script.doneTool?.let { (tool, action) ->
                 _state.update { it.copy(items = it.items + ChatItem.Tool(nextId(), tool, action, ToolState.NeedsYou)) }
                 delay(300)
             }
         }
         say(next?.let { askFor(it) } ?: script.done, complete = next == null)
+    }
+
+    /** Finds the matching templates (same library as the server) and adds each ready-to-send draft. */
+    private suspend fun addDrafts() {
+        val templates = runCatching { DraftTemplates.load(ServiceLocator.appContext) }.getOrDefault(emptyList())
+        if (templates.isEmpty()) return
+        val toolId = nextId()
+        _state.update { it.copy(items = it.items + ChatItem.Tool(toolId, "TOOL · TEMPLATES", "Finding the right forms and letters", ToolState.Running)) }
+        delay(500)
+        val slots = _state.value.slots.associate { it.key to it.value }
+        val profile = runCatching { ServiceLocator.profile.profile.value }.getOrNull()
+        val drafts = DraftTemplates.drafts(
+            templates, script.topic.name, slots, if (language.tag.startsWith("en")) "en" else "hi",
+            name = profile?.name.orEmpty(), phone = profile?.phone.orEmpty(),
+            railSms = { v ->
+                val problem = v["problem"].orEmpty()
+                RuleNlu.railSms(RuleNlu.railCategory(problem), v["pnr"].orEmpty(), v["train"].orEmpty().substringBefore(" "),
+                    v["coach"].orEmpty().substringBefore(" ·").trim(), v["coach"].orEmpty().substringAfter("· ", "").trim(), problem, profile?.phone.orEmpty())
+            },
+        )
+        _state.update { s ->
+            s.copy(items = s.items.map { if (it.id == toolId) (it as ChatItem.Tool).copy(action = "${drafts.size} ready to send", state = ToolState.Done) else it } + drafts)
+        }
+        delay(300)
     }
 
     /** The question for [step]: its own line, the scripted acknowledgement, or a read-back. */

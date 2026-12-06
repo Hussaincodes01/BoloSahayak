@@ -27,6 +27,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -40,16 +43,39 @@ import okhttp3.WebSocketListener
 
 private suspend fun <T> call(block: suspend () -> T): Result<T> = runCatching { block() }
 
-class RemoteCaseSync(private val api: ApiService, private val settings: SettingsStore) : CaseSync {
-    private suspend fun dto(case: CaseItem) = CaseUpsertDto(
-        agent = case.type.name,
-        lang = settings.current().language.tag,
-        status = case.status.name,
-        slots = case.fields.associate { it.key to it.value },
-        deadlineAt = case.deadlineAt,
-        createdAt = case.createdAt,
-        deviceInstallId = settings.installId(),
-    )
+/**
+ * Fetches the server's post-quantum keys once and checks their ML-DSA-65 signature against the key pinned in
+ * BuildConfig. If that fails, nothing is sealed (TLS still protects the request) and it is tried again later.
+ */
+class PqKeyStore(private val api: ApiService, private val pinned: String = BuildConfig.PQ_SIGNING_KEY) {
+    @Volatile private var keys: com.bolosahayak.app.core.crypto.PqEnvelope.Keys? = null
+    private val lock = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun get(): com.bolosahayak.app.core.crypto.PqEnvelope.Keys? = keys ?: lock.withLock {
+        keys ?: call { api.keys() }.getOrNull()?.let { com.bolosahayak.app.core.crypto.PqEnvelope.verify(it, pinned) }?.also { keys = it }
+    }
+}
+
+class RemoteCaseSync(private val api: ApiService, private val settings: SettingsStore, private val pq: PqKeyStore? = null) : CaseSync {
+    private suspend fun dto(case: CaseItem): CaseUpsertDto {
+        val installId = settings.installId()
+        val slots = case.fields.associate { it.key to it.value }
+        // Case details go sealed in the post-quantum envelope whenever the server's signed keys are available.
+        val sealed = pq?.get()?.let { keys ->
+            val json = Network.json.encodeToString(MapSerializer(String.serializer(), String.serializer()), slots)
+            com.bolosahayak.app.core.crypto.PqEnvelope.seal(keys, json.toByteArray(), com.bolosahayak.app.core.crypto.PqEnvelope.aad("case", installId))
+        }
+        return CaseUpsertDto(
+            agent = case.type.name,
+            lang = settings.current().language.tag,
+            status = case.status.name,
+            slots = if (sealed != null) emptyMap() else slots,
+            sealed = sealed,
+            deadlineAt = case.deadlineAt,
+            createdAt = case.createdAt,
+            deviceInstallId = installId,
+        )
+    }
 
     override suspend fun push(case: CaseItem): Result<String> = call { api.createCase(dto(case)).id }
 
@@ -265,6 +291,19 @@ private class ProxyAssistantSession(
                 items = s.items + ChatItem.Safety(id, "I stopped you", e.text ?: "Never share an OTP, PIN, CVV or card number, not even with me."),
             )
             "complete" -> s.copy(complete = true, agentTyping = false)
+            // The router moved the chat to another service (one agent, many services).
+            "route" -> Topic.entries.firstOrNull { it.name == e.service && it != Topic.General }?.let { s.copy(topic = it) } ?: s
+            "draft" -> {
+                val d = ChatItem.Draft(
+                    id = id, template = e.template.orEmpty(), channel = e.channel.orEmpty(), to = e.to.orEmpty(),
+                    title = e.title.orEmpty(), action = e.action.orEmpty(), subject = e.subject.orEmpty(), body = e.body.orEmpty(),
+                    fields = e.fields.map { com.bolosahayak.app.data.model.DraftField(it.label, it.value) }, primary = e.primary,
+                )
+                // Never show a draft that points somewhere outside the allow-list, whatever the server sent.
+                if (!com.bolosahayak.app.core.templates.DraftTemplates.allowed(d.channel, d.to)) s
+                else if (s.items.any { it.id == id }) s.copy(items = s.items.map { if (it.id == id) d else it })
+                else s.copy(items = s.items + d)
+            }
             else -> s
         }
     }

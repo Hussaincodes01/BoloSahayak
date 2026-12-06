@@ -70,7 +70,9 @@ data class CaseUpsertDto(
     val agent: String,
     val lang: String,
     val status: String,
-    val slots: Map<String, String>,
+    val slots: Map<String, String> = emptyMap(),
+    /** Present when the slots travel sealed; [slots] is then empty. */
+    val sealed: EnvelopeDto? = null,
     @SerialName("deadline_at") val deadlineAt: Long? = null,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("device_install_id") val deviceInstallId: String,
@@ -102,6 +104,36 @@ data class SessionEventDto(
     val key: String? = null,
     val label: String? = null,
     val value: String? = null,
+    // "route": the router moved the chat to another service.
+    val service: String? = null,
+    // "draft": a ready-to-send document.
+    val template: String? = null,
+    val channel: String? = null,
+    val to: String? = null,
+    val title: String? = null,
+    val subject: String? = null,
+    val body: String? = null,
+    val fields: List<DraftFieldDto> = emptyList(),
+    val primary: Boolean = false,
+    // "level": loudness of the assistant's voice (0..1), drives the glass bubble in live voice.
+    val level: Float? = null,
+)
+
+@Serializable data class DraftFieldDto(val label: String, val value: String)
+
+/** Hybrid post-quantum envelope: X25519 + ML-KEM-768, HKDF-SHA256, AES-256-GCM (see PqEnvelope.kt). */
+@Serializable data class EnvelopeDto(val v: Int = 1, val kid: String, val ct: String, val ek: String, val n: String, val d: String)
+
+/** Server keys, signed with ML-DSA-65 (`GET /v1/keys`). */
+@Serializable
+data class PqKeysDto(
+    val kid: String,
+    val suite: String,
+    val x25519: String,
+    val mlkem768: String,
+    @SerialName("sig_alg") val sigAlg: String,
+    @SerialName("issued_at") val issuedAt: Long,
+    val sig: String,
 )
 
 @Serializable data class ClientTurnDto(val type: String, val text: String? = null, val key: String? = null, val value: String? = null)

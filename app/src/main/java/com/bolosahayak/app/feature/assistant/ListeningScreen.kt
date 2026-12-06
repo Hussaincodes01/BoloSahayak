@@ -1,5 +1,6 @@
 package com.bolosahayak.app.feature.assistant
 
+import com.bolosahayak.app.core.designsystem.components.GlassBubble
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,7 +40,6 @@ import com.bolosahayak.app.core.designsystem.components.BsIcon
 import com.bolosahayak.app.core.designsystem.components.BsIconButton
 import com.bolosahayak.app.core.designsystem.components.BsIconImage
 import com.bolosahayak.app.core.designsystem.components.BsScreen
-import com.bolosahayak.app.core.designsystem.components.MicOrb
 import com.bolosahayak.app.core.designsystem.components.StatusPill
 import com.bolosahayak.app.core.designsystem.components.Waveform
 import com.bolosahayak.app.core.designsystem.components.enterAnimation
@@ -169,7 +169,7 @@ fun ListeningScreen(
         },
     ) {
         Spacer(Modifier.weight(0.6f))
-        MicOrb(size = 220.dp, active = true, level = level)
+        GlassBubble(size = 240.dp, listenLevel = level)
         Spacer(Modifier.height(20.dp))
         Text("Main sun raha hoon…", style = BsType.Title, color = BsColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.enterAnimation(1))
         Text(

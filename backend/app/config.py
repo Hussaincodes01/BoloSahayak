@@ -27,7 +27,9 @@ class Settings(BaseSettings):
     # Gemini. Without a key the agent uses the rule extractor only and /live-token returns 503 in prod.
     gemini_api_key: str | None = None
     gemini_text_model: str = "gemini-flash-latest"
-    gemini_live_model: str = "gemini-3.8-live"
+    # Native-audio Live model: natural voice with pauses, fillers and emotional tone ("affective dialog").
+    gemini_live_model: str = "gemini-live-2.5-flash-native-audio"
+    gemini_voice: str = "Aoede"
     llm_timeout_s: float = 4.0
 
     # Optional Google sign-in: the Android/web OAuth client id the ID token is issued for.
@@ -50,6 +52,12 @@ class Settings(BaseSettings):
     token_ttl_days: int = 90
     session_ttl_s: int = 1800
 
+    # Post-quantum keys (see app/pq.py). 96-byte and 32-byte seeds, base64, from Secret Manager.
+    pq_kem_seed: str | None = None
+    pq_sig_seed: str | None = None
+    # Production refuses plaintext case uploads; every case must arrive in a post-quantum envelope.
+    require_sealed_cases: bool = False
+
     require_install_id: bool = True
     privacy_url: str = "https://bolosahayak.example/privacy"
     grievance_email: str = "grievance@bolosahayak.example"
@@ -57,7 +65,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _prod_checks(self) -> "Settings":
         if self.env == "prod":
-            missing = [name for name, value in (("BS_FIELD_KEY", self.field_key),) if not value]
+            missing = [name for name, value in (("BS_FIELD_KEY", self.field_key), ("BS_PQ_KEM_SEED", self.pq_kem_seed),
+                                                ("BS_PQ_SIG_SEED", self.pq_sig_seed)) if not value]
             if missing:
                 raise ValueError(f"Set {', '.join(missing)} in production")
             if self.sms_provider == "console":

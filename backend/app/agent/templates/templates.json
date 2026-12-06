@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "note": "Shared by the server and the Android app (bundled as an asset). {key} is replaced with a cleaned slot value; [[...]] blocks are dropped when a key inside them is empty.",
+  "templates": [
+    {
+      "id": "fraud_1930_call",
+      "service": "Fraud",
+      "tags": ["call", "helpline", "golden hour", "freeze", "1930"],
+      "when": {},
+      "channel": "call",
+      "to": "1930",
+      "priority": 1,
+      "title": {"en": "Call 1930 now", "hi": "Abhi 1930 par call karein"},
+      "action": {"en": "Call 1930", "hi": "1930 call karein"},
+      "body": {
+        "en": "Say: I lost {amount}[[ on {when}]][[ through {method}]].[[ UTR {utr}.]][[ My bank is {bank}.]] Please block the money.",
+        "hi": "Boliye: Mere {amount} gaye hain[[, {when}]][[, {method} se]].[[ UTR {utr} hai.]][[ Mera bank {bank} hai.]] Kripya paisa rokiye."
+      },
+      "requires": ["amount"]
+    },
+    {
+      "id": "fraud_cybercrime_form",
+      "service": "Fraud",
+      "tags": ["portal", "form", "cybercrime", "complaint", "fir"],
+      "when": {},
+      "channel": "web",
+      "to": "https://cybercrime.gov.in",
+      "priority": 0,
+      "title": {"en": "Cyber fraud complaint, ready to paste", "hi": "Cyber fraud shikayat, paste karne ke liye taiyaar"},
+      "action": {"en": "Open cybercrime.gov.in", "hi": "cybercrime.gov.in kholein"},
+      "body": {"en": "Every detail below is filled. Open the portal and copy each one into the matching box.", "hi": "Neeche har jaankari bhari hai. Portal kholiye aur ek ek karke copy kijiye."},
+      "fields": [
+        ["Category", "Online financial fraud"],
+        ["Date and time", "{when}"],
+        ["Amount lost", "{amount}"],
+        ["Paid using", "{method}"],
+        ["Bank or wallet", "{bank}"],
+        ["Transaction ID / UTR", "{utr}"],
+        ["Suspect number or link", "{scammer}"],
+        ["What happened", "{story}"]
+      ],
+      "requires": ["amount", "story"]
+    },
+    {
+      "id": "fraud_bank_upi_dispute",
+      "service": "Fraud",
+      "tags": ["bank", "email", "upi", "dispute", "reverse", "block"],
+      "when": {"method_has": ["UPI", "PhonePe", "Google Pay", "Paytm", "BHIM"]},
+      "channel": "email",
+      "to": "",
+      "priority": 2,
+      "title": {"en": "Email to your bank: block and reverse the UPI payment", "hi": "Bank ko email: UPI payment rokne aur wapas karne ke liye"},
+      "action": {"en": "Open email", "hi": "Email kholein"},
+      "subject": "Unauthorised UPI transaction[[ {utr}]]: request to block and reverse",
+      "body": {"en": "Dear Sir/Madam,\n\nI am reporting a fraudulent UPI transaction from my account[[ with {bank}]].\n\nAmount: {amount}\n[[Date and time: {when}\n]][[Payment app: {method}\n]][[UTR / reference: {utr}\n]][[Paid to: {scammer}\n]]\nWhat happened: {story}\n\nI did not get any benefit from this payment. I have reported it on the national cyber crime helpline 1930 / cybercrime.gov.in. Please block the beneficiary account, raise a UPI dispute and reverse the amount. Please send me the complaint reference number.\n\nThank you,\n{name}\n{phone}"},
+      "requires": ["amount", "story"]
+    },
+    {
+      "id": "fraud_bank_card_dispute",
+      "service": "Fraud",
+      "tags": ["bank", "email", "card", "chargeback", "block card"],
+      "when": {"method_has": ["Card", "card"]},
+      "channel": "email",
+      "to": "",
+      "priority": 2,
+      "title": {"en": "Email to your bank: block the card and dispute the charge", "hi": "Bank ko email: card block aur charge par dispute"},
+      "action": {"en": "Open email", "hi": "Email kholein"},
+      "subject": "Fraudulent card transaction: block card and raise a dispute",
+      "body": {"en": "Dear Sir/Madam,\n\nA transaction I did not make was charged on my card[[ issued by {bank}]].\n\nAmount: {amount}\n[[Date and time: {when}\n]][[Reference: {utr}\n]][[Merchant / link: {scammer}\n]]\nWhat happened: {story}\n\nPlease block the card immediately, raise a dispute (chargeback) for this transaction and send me the reference number. I have also reported it on 1930 / cybercrime.gov.in.\n\nThank you,\n{name}\n{phone}"},
+      "requires": ["amount", "story"]
+    },
+    {
+      "id": "fraud_bank_general_dispute",
+      "service": "Fraud",
+      "tags": ["bank", "email", "netbanking", "account", "dispute"],
+      "when": {"method_not": ["UPI", "PhonePe", "Google Pay", "Paytm", "BHIM", "Card", "card"]},
+      "channel": "email",
+      "to": "",
+      "priority": 2,
+      "title": {"en": "Email to your bank about the fraud", "hi": "Fraud ke baare mein bank ko email"},
+      "action": {"en": "Open email", "hi": "Email kholein"},
+      "subject": "Fraudulent debit from my account: request to block and reverse",
+      "body": {"en": "Dear Sir/Madam,\n\nMoney was taken from my account[[ with {bank}]] by fraud.\n\nAmount: {amount}\n[[Date and time: {when}\n]][[Mode: {method}\n]][[Reference: {utr}\n]]\nWhat happened: {story}\n\nPlease block the receiving account, investigate and reverse the amount, and send me a complaint reference number. I have reported it on 1930 / cybercrime.gov.in.\n\nThank you,\n{name}\n{phone}"},
+      "requires": ["amount", "story"]
+    },
+    {
+      "id": "crop_14447_call",
+      "service": "Crop",
+      "tags": ["call", "insurance", "pmfby", "72 hours", "14447", "intimation"],
+      "when": {},
+      "channel": "call",
+      "to": "14447",
+      "priority": 1,
+      "title": {"en": "Tell the insurer within 72 hours: call 14447", "hi": "72 ghante ke andar bataiye: 14447 par call"},
+      "action": {"en": "Call 14447", "hi": "14447 call karein"},
+      "body": {
+        "en": "Say: My {crop} crop was damaged[[ on {when}]][[ in {village}]].[[ Area: {area}.]][[ Policy: {policy}.]] I want to register crop loss under PMFBY.",
+        "hi": "Boliye: Meri {crop} ki fasal kharab hui hai[[, {when}]][[, gaon {village}]].[[ Kshetra: {area}.]][[ Policy: {policy}.]] Mujhe PMFBY mein nuksaan darj karna hai."
+      },
+      "requires": ["crop"]
+    },
+    {
+      "id": "crop_intimation_letter",
+      "service": "Crop",
+      "tags": ["letter", "email", "insurance", "agriculture officer", "written"],
+      "when": {},
+      "channel": "share",
+      "to": "",
+      "priority": 0,
+      "title": {"en": "Written crop-loss intimation (PMFBY)", "hi": "Fasal nuksaan ki likhit soochna (PMFBY)"},
+      "action": {"en": "Share the letter", "hi": "Patra bhejein"},
+      "subject": "Intimation of crop loss under PMFBY",
+      "body": {"en": "To,\nThe Insurance Company / Agriculture Officer\n\nSubject: Intimation of crop loss under PMFBY\n\nI wish to report damage to my insured crop.\n\nCrop and cause: {crop}\n[[Date of damage: {when}\n]][[Village: {village}\n]][[Area affected: {area}\n]][[Policy / application no.: {policy}\n]]\nThis intimation is made within 72 hours of the event. Photos of the field are attached. Please arrange the field survey.\n\nFarmer: {name}\nMobile: {phone}"},
+      "requires": ["crop", "village"]
+    },
+    {
+      "id": "rail_139_sms",
+      "service": "Rail",
+      "tags": ["sms", "139", "rail madad", "complaint"],
+      "when": {},
+      "channel": "sms",
+      "to": "139",
+      "priority": 0,
+      "title": {"en": "SMS to 139, ready to send", "hi": "139 ko SMS, bhejne ke liye taiyaar"},
+      "action": {"en": "Open SMS", "hi": "SMS kholein"},
+      "body": {"en": "{rail_sms}"},
+      "requires": ["pnr", "problem"]
+    },
+    {
+      "id": "rail_madad_web",
+      "service": "Rail",
+      "tags": ["portal", "web", "rail madad", "form"],
+      "when": {},
+      "channel": "web",
+      "to": "https://railmadad.indianrailways.gov.in",
+      "priority": 2,
+      "title": {"en": "Rail Madad web complaint, ready to paste", "hi": "Rail Madad web shikayat, paste karne ke liye"},
+      "action": {"en": "Open Rail Madad", "hi": "Rail Madad kholein"},
+      "body": {"en": "Copy each detail into the matching box on Rail Madad.", "hi": "Har jaankari Rail Madad ke box mein copy kijiye."},
+      "fields": [["PNR", "{pnr}"], ["Train", "{train}"], ["Coach and berth", "{coach}"], ["Problem", "{problem}"]],
+      "requires": ["pnr", "problem"]
+    },
+    {
+      "id": "emergency_112",
+      "service": "Emergency",
+      "tags": ["police", "ambulance", "fire", "danger", "112"],
+      "when": {},
+      "channel": "call",
+      "to": "112",
+      "priority": 0,
+      "title": {"en": "Emergency: call 112", "hi": "Emergency: 112 par call karein"},
+      "action": {"en": "Call 112", "hi": "112 call karein"},
+      "body": {"en": "Tell them where you are and what happened.", "hi": "Batayiye aap kahan hain aur kya hua."},
+      "requires": []
+    },
+    {
+      "id": "women_181",
+      "service": "Women",
+      "tags": ["women", "harassment", "violence", "181"],
+      "when": {},
+      "channel": "call",
+      "to": "181",
+      "priority": 0,
+      "title": {"en": "Women helpline 181", "hi": "Mahila helpline 181"},
+      "action": {"en": "Call 181", "hi": "181 call karein"},
+      "body": {"en": "If you are in danger right now, call 112 instead.", "hi": "Agar abhi khatra hai to 112 par call kijiye."},
+      "requires": []
+    }
+  ]
+}

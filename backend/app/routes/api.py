@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from .. import nlu
+from .. import nlu, pq
 from ..agent.topics import TOPICS
 from ..crypto import new_otp, new_token, same, sha256
 from ..deps import Identity, Services, identity, limit, owner, services, signed_in
 from ..integrations import mint_live_token, send_otp_sms, verify_google_id_token
-from ..schemas import (AgentConfig, AgentPack, AuthResponse, CaseRef, CaseUpsert, DeleteAccount, Document, DocumentRequest,
+from ..schemas import (PQPublicKeys, AgentConfig, AgentPack, AuthResponse, CaseRef, CaseUpsert, DeleteAccount, Document, DocumentRequest,
                        GoogleSignIn, Helpline, LiveToken, LiveTokenRequest, OtpRequest, OtpRequestResponse, OtpVerify, Report,
                        SlotSchema, UpdateProfile, User)
 
@@ -42,6 +43,13 @@ LINKS = {
 }
 
 
+@router.get("/keys", response_model=PQPublicKeys)
+async def keys(response: Response, svc: Services = Depends(services)):
+    """Post-quantum public keys, signed with ML-DSA-65. The app checks the signature against its pinned key."""
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return svc.pq.published()
+
+
 @router.get("/config", response_model=AgentConfig)
 async def config(response: Response, lang: str = Query("hi", max_length=10), svc: Services = Depends(services)):
     hi = lang.lower().startswith("hi")
@@ -60,10 +68,27 @@ async def config(response: Response, lang: str = Query("hi", max_length=10), svc
 
 # ------------------------------------------------------------------ cases
 
+def _slots(svc: Services, body: CaseUpsert, ident: Identity) -> dict[str, str]:
+    """Plain slots, or slots opened from the post-quantum envelope (bound to this install id)."""
+    if body.sealed is None:
+        if svc.settings.require_sealed_cases:
+            raise HTTPException(400, "Case details must be sealed")
+        return body.slots
+    try:
+        raw = svc.pq.open(body.sealed.model_dump(), pq.aad_for("case", ident.install_id or body.device_install_id))
+        data = json.loads(raw)
+    except Exception as e:  # noqa: BLE001 — wrong key, tampering or a replay from another install all look the same
+        raise HTTPException(400, "Could not open sealed case") from e
+    if not isinstance(data, dict) or len(data) > 30 or not all(
+            isinstance(k, str) and isinstance(v, str) and len(k) <= 40 and len(v) <= 1000 for k, v in data.items()):
+        raise HTTPException(422, "Invalid sealed case")
+    return data
+
+
 def _case_record(svc: Services, body: CaseUpsert, ident: Identity) -> dict:
     return {
         "agent": body.agent, "lang": body.lang, "status": body.status,
-        "slots_enc": svc.crypto.encrypt({k: v for k, v in body.slots.items()}),
+        "slots_enc": svc.crypto.encrypt(_slots(svc, body, ident)),
         "deadline_at": body.deadline_at, "created_at": body.created_at, "updated_at": now_ms(),
         "install_id": ident.install_id or body.device_install_id, "user_id": ident.user_id,
     }

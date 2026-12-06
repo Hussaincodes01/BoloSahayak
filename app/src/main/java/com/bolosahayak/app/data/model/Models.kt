@@ -112,7 +112,27 @@ sealed interface ChatItem {
 
     /** SAFETY_STOP: the user started to share an OTP/PIN/card number; it was removed (29). */
     data class Safety(override val id: String, val title: String, val text: String) : ChatItem
+
+    /**
+     * A ready-to-send document the agent prepared from a template: the user is one tap from filing.
+     * [channel] is call | sms | email | web | share; [to] is an allow-listed helpline or official site (or empty
+     * for email/share, where the user picks the address).
+     */
+    data class Draft(
+        override val id: String,
+        val template: String,
+        val channel: String,
+        val to: String,
+        val title: String,
+        val action: String,
+        val subject: String,
+        val body: String,
+        val fields: List<DraftField>,
+        val primary: Boolean,
+    ) : ChatItem
 }
+
+data class DraftField(val label: String, val value: String)
 
 /** Snapshot of one live conversation, emitted by [com.bolosahayak.app.data.repository.AssistantSession]. */
 data class SessionState(

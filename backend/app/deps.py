@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from fastapi import Depends, HTTPException, Request, WebSocket
 
 from .config import Settings, get_settings
+from .pq import PQKeys
 from .crypto import FieldCrypto, sha256
 from .store.base import Store
 
@@ -44,6 +45,7 @@ class Services:
     store: Store
     crypto: FieldCrypto
     limiter: RateLimiter
+    pq: PQKeys
 
 
 def build_services(settings: Settings | None = None, store: Store | None = None) -> Services:
@@ -57,7 +59,7 @@ def build_services(settings: Settings | None = None, store: Store | None = None)
             from .store.memory import MemoryStore
 
             store = MemoryStore()
-    return Services(settings, store, FieldCrypto(settings.field_key), RateLimiter())
+    return Services(settings, store, FieldCrypto(settings.field_key), RateLimiter(), PQKeys(settings.pq_kem_seed, settings.pq_sig_seed))
 
 
 def services(request: Request) -> Services:

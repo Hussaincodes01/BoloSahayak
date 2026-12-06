@@ -22,7 +22,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements-dev.txt -r requirements-security.txt
       - name: Tests
-        run: python -m pytest -q 2>&1 | tee ../backend-tests.txt
+        run: python -m pytest -q 2>&1 | tee ../backend-tests.txt; exit ${PIPESTATUS[0]}
       - name: Security scan (bandit + pip-audit)
         if: always()
         continue-on-error: true
@@ -40,14 +40,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
-      - name: Android SDK (preinstalled on the runner; accept licences so AGP can add platform 36)
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Android SDK (preinstalled on the runner)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests (Robolectric, NLU, sync, navigation tour)
+      - name: Unit tests (NLU, templates, post-quantum, voice pacing, sync, navigation tour)
         run: ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee android-tests.txt; exit ${PIPESTATUS[0]}
+      - name: Post-quantum interop (Kotlin seals, Python opens)
+        if: always()
+        run: |
+          pip install -q "cryptography>=51" pydantic pydantic-settings fastapi httpx
+          cd backend && python tests/pq_interop.py ../app/src/test/resources/pq/vectors.json ../app/build/pq-interop/envelope.json 2>&1 | tee ../pq-interop.txt; exit ${PIPESTATUS[0]}
       - name: Release APK
         if: always()
         run: ./gradlew --no-daemon :app:assembleRelease 2>&1 | tee android-build.txt; exit ${PIPESTATUS[0]}
@@ -56,16 +60,50 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk out/BoloSahayak-v2.apk 2>/dev/null || true
-          cp android-*.txt out/ 2>/dev/null || true
+          cp android-*.txt pq-interop.txt out/ 2>/dev/null || true
           (cd app/build/test-results/testDebugUnitTest 2>/dev/null && zip -qr ../../../../out/test-results.zip .) || true
           ls -la out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: out/ }
 
+  emulator:
+    # Installs the release APK on an Android 14 emulator, runs device tests, monkey-tests it and takes screenshots.
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: android, path: out }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash ci/emulator-smoke.sh
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p emu
+          (cd emu && zip -qr ../emulator-report.zip .) || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: emulator, path: "emulator-report.zip" }
+
   publish:
-    # A prerelease holds the APK and every log so they can be downloaded without signing in.
-    needs: [backend, android]
+    # A prerelease holds the APK and every report so they can be downloaded without signing in.
+    needs: [backend, android, emulator]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -78,4 +116,4 @@ jobs:
           name: BoloSahayak v2 build ${{ github.run_number }}
           prerelease: true
           files: dl/**/*
-          body: "Automated build of branch ${{ github.ref_name }}. backend: ${{ needs.backend.result }}, android: ${{ needs.android.result }}"
+          body: "Automated build of ${{ github.ref_name }}. backend: ${{ needs.backend.result }}, android: ${{ needs.android.result }}, emulator: ${{ needs.emulator.result }}"

@@ -108,11 +108,33 @@ class AgentConfig(BaseModel):
     agents: list[AgentPack]
 
 
+class Envelope(BaseModel):
+    """Hybrid post-quantum envelope (X25519 + ML-KEM-768, AES-256-GCM). See app/pq.py."""
+    v: Literal[1]
+    kid: str = Field(max_length=32)
+    ct: str = Field(max_length=1500)
+    ek: str = Field(max_length=64)
+    n: str = Field(max_length=32)
+    d: str = Field(max_length=48000)
+
+
+class PQPublicKeys(BaseModel):
+    kid: str
+    suite: str
+    x25519: str
+    mlkem768: str
+    sig_alg: str
+    issued_at: int
+    sig: str
+
+
 class CaseUpsert(BaseModel):
     agent: Literal["Fraud", "Crop", "Rail"]
     lang: str = Field(max_length=10)
     status: CaseStatus
-    slots: dict[str, str] = Field(max_length=30)
+    slots: dict[str, str] = Field(default_factory=dict, max_length=30)
+    # When present, the slots travel sealed; `slots` is then empty.
+    sealed: Envelope | None = None
     deadline_at: int | None = None
     created_at: int
     device_install_id: str = Field(max_length=64)

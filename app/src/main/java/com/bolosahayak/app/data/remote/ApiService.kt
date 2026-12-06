@@ -17,6 +17,9 @@ interface ApiService {
     @POST("live-token") suspend fun liveToken(@Body body: LiveTokenRequest): LiveTokenDto
 
     /** Agent config: versioned prompts, slot schemas, helplines and official links per language. */
+    /** Post-quantum public keys, signed with ML-DSA-65; checked against the key pinned in the app. */
+    @GET("keys") suspend fun keys(): PqKeysDto
+
     @GET("config") suspend fun config(@Query("lang") lang: String): AgentConfigDto
 
     /** Case service: saved only when the user chooses to; returns an anonymous case id. */

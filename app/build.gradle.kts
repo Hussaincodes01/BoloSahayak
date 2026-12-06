@@ -26,8 +26,9 @@ android {
         applicationId = "com.bolosahayak.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // ---- Backend integration switches (values come from local.properties, see top) ----
         val apiBaseUrl = setting("bs.apiBaseUrl", "https://api.bolosahayak.example/v1/").let { if (it.endsWith("/")) it else "$it/" }
@@ -36,6 +37,8 @@ android {
         // Public pages linked from Profile › Privacy and the delete-account screen (Play policy).
         buildConfigField("String", "PRIVACY_URL", "\"${setting("bs.privacyUrl", "https://bolosahayak.example/privacy")}\"")
         buildConfigField("String", "TERMS_URL", "\"${setting("bs.termsUrl", "https://bolosahayak.example/terms")}\"")
+        // ML-DSA-65 public key (base64) that signs the server's post-quantum keys. Printed by deploy.sh.
+        buildConfigField("String", "PQ_SIGNING_KEY", "\"${setting("bs.pqSigningKey", "")}\"")
         buildConfigField("String", "GRIEVANCE_EMAIL", "\"${setting("bs.grievanceEmail", "grievance@bolosahayak.example")}\"")
     }
 
@@ -78,6 +81,11 @@ android {
         compose = true
         buildConfig = true
     }
+    // One template library for the app and the server: backend/app/agent/templates/templates.json.
+    sourceSets {
+        getByName("main") { assets.srcDir(rootProject.file("backend/app/agent/templates")) }
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -122,6 +130,10 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.browser)
+    // ML-KEM-768 (FIPS 203), ML-DSA-65 (FIPS 204) and X25519 for the post-quantum envelope (PqEnvelope.kt).
+    implementation(libs.bouncycastle)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)

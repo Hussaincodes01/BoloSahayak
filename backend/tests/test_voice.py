@@ -56,7 +56,7 @@ def test_reconnect_resumes_same_session(client):
         talk(ws, ["Coach B2 mein paani nahi hai"])
     with client.websocket_connect(url, headers=H()) as ws:
         first = ws.receive_json()
-    assert first["type"] == "slot" and first["state"] == "filled"
+    assert first["type"] == "route" and first["service"] == "Rail"
     # a different install cannot take over the session
     with client.websocket_connect(url, headers=H("someone-else-0002")) as ws:
         assert ws.receive_json()["type"] == "agent"

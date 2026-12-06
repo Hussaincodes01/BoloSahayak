@@ -90,7 +90,7 @@ object ServiceLocator {
             val client = Network.client(tokens)
             val api = Network.api(client)
             val profiles = RemoteProfileRepository(api, tokens)
-            val caseRepo = LocalCasesRepository(appContext, sync = RemoteCaseSync(api, settings))
+            val caseRepo = LocalCasesRepository(appContext, sync = RemoteCaseSync(api, settings, com.bolosahayak.app.data.remote.PqKeyStore(api)))
             profile = profiles
             cases = caseRepo
             auth = RemoteAuthRepository(api, tokens, settings, profiles, caseRepo)

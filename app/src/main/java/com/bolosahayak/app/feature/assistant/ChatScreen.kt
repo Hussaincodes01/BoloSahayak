@@ -1,5 +1,7 @@
 package com.bolosahayak.app.feature.assistant
 
+import com.bolosahayak.app.core.designsystem.components.rememberVoiceLevel
+import com.bolosahayak.app.core.designsystem.components.GlassBubble
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -185,7 +187,7 @@ fun ChatScreen(
     }
     // 26 Rail emergency: offer 139 once, before anything else.
     LaunchedEffect(state.urgentBanner) {
-        if (topic == Topic.Rail && state.urgentBanner != null && !emergencyShown) {
+        if (state.topic == Topic.Rail && state.urgentBanner != null && !emergencyShown) {
             emergencyShown = true
             speech.cancel()
             showEmergency = true
@@ -231,6 +233,25 @@ fun ChatScreen(
             }
         },
         footer = {
+            // Voice mode: the glass bubble ripples with Sahayak's voice and with the user's microphone.
+            val speaking by speaker.speaking.collectAsState()
+            val pulse by speaker.pulse.collectAsState()
+            val voiceLevel = rememberVoiceLevel(pulse, speaking)
+            AnimatedVisibility(
+                visible = !typingMode && (speaking || listening || state.agentTyping),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    GlassBubble(
+                        size = 132.dp,
+                        speakLevel = voiceLevel,
+                        listenLevel = if (listening) (speechState as? SpeechState.Listening)?.level ?: 0.2f else 0f,
+                        thinking = state.agentTyping,
+                        modifier = Modifier.pressable(haptic = true) { speaker.stop() },
+                    )
+                }
+            }
             InputBar(
                 value = typed,
                 onValueChange = { typed = it },
@@ -259,7 +280,7 @@ fun ChatScreen(
         ) {
             state.urgentBanner?.let { banner ->
                 item(key = "urgent") {
-                    UrgentBanner(banner, topic, Modifier.animateItem()) { if (topic == Topic.Rail) showEmergency = true else showCall = true }
+                    UrgentBanner(banner, state.topic, Modifier.animateItem()) { if (state.topic == Topic.Rail) showEmergency = true else showCall = true }
                 }
             }
             val lastAgent = state.items.lastOrNull { it is ChatItem.Agent }?.id
@@ -286,18 +307,19 @@ fun ChatScreen(
                         }
                         is ChatItem.User -> ChatBubble(item.text, BubbleFrom.User)
                         is ChatItem.Tool -> {
-                            val (icon, tone) = toolLook(item.tool, topic)
+                            val (icon, tone) = toolLook(item.tool, state.topic)
                             ToolCard(
                                 tool = item.tool,
                                 action = item.action,
                                 status = when (item.state) { ToolState.Running -> ToolStatus.Running; ToolState.Done -> ToolStatus.Done; ToolState.NeedsYou -> ToolStatus.NeedsYou },
                                 icon = icon,
                                 tone = tone,
-                                onClick = if (item.state == ToolState.NeedsYou) ({ speaker.stop(); onReview(topic) }) else null,
+                                onClick = if (item.state == ToolState.NeedsYou) ({ speaker.stop(); onReview(state.topic) }) else null,
                             )
                         }
                         is ChatItem.Photos -> ChatBubble("${item.count} photos added", BubbleFrom.User)
                         is ChatItem.Safety -> SafetyNotice(item.title, item.text)
+                        is ChatItem.Draft -> DraftCard(item, onAction = { speaker.stop() })
                     }
                 }
             }
@@ -313,9 +335,9 @@ fun ChatScreen(
                 item(key = "done") {
                     Column(Modifier.animateItem().enterAnimation(0), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         BsButton(
-                            when (topic) { Topic.Crop -> "Add photos and finish"; Topic.Rail -> "Review the 139 SMS"; else -> "Check your complaint" },
+                            when (state.topic) { Topic.Crop -> "Add photos and finish"; Topic.Rail -> "Review the 139 SMS"; else -> "Check your complaint" },
                             icon = BsIcon.Check,
-                            onClick = { speaker.stop(); onReview(topic) },
+                            onClick = { speaker.stop(); onReview(state.topic) },
                         )
                     }
                 }

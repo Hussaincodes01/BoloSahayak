@@ -50,6 +50,19 @@ object Intents {
     fun email(context: Context, to: String, subject: String) =
         launch(context, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$to")).putExtra(Intent.EXTRA_SUBJECT, subject), "No email app found")
 
+    /** A letter opened in the user's mail app with subject and body filled; they choose the bank's address and tap Send. */
+    fun emailWithBody(context: Context, subject: String, body: String) = launch(
+        context,
+        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, body),
+        "No email app found",
+    )
+
+    fun copy(context: Context, label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
     fun appSettings(context: Context) = launch(
         context,
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),

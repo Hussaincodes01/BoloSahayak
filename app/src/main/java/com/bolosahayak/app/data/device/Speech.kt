@@ -98,21 +98,41 @@ class SpeechController(private val context: Context) {
     }
 }
 
-/** Reads agent replies and the complaint aloud with Android TextToSpeech. */
+/**
+ * Reads agent replies aloud with Android TextToSpeech, paced like a person talking:
+ *  - "…" becomes a real pause and sentences get a short breath between them;
+ *  - each sentence varies slightly in speed and pitch, so it doesn't sound like one flat line;
+ *  - a soft sigh (a short breath sound) comes before sympathetic lines such as "yeh sunke bura laga";
+ *  - a light opener ("Hmm…", "Achha…") is added now and then when a reply starts cold.
+ * [pulse] ticks on every word so the glass bubble can move with the voice.
+ */
 class Speaker(context: Context) {
+    private val appContext = context.applicationContext
     private val _speaking = MutableStateFlow(false)
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
+    private val _pulse = MutableStateFlow(0L)
+    val pulse: StateFlow<Long> = _pulse.asStateFlow()
     private var ready = false
-    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status -> ready = status == TextToSpeech.SUCCESS }
+    private var turn = 0
+    private var lastUtterance: String? = null
+    private val tts: TextToSpeech = TextToSpeech(appContext) { status ->
+        ready = status == TextToSpeech.SUCCESS
+        if (ready) runCatching { tts.addEarcon(SIGH, sighFile(appContext).path) }
+    }
 
     init {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 _speaking.value = true
+                _pulse.update { it + 1 }
             }
 
             override fun onDone(utteranceId: String?) {
-                _speaking.value = false
+                if (utteranceId == lastUtterance) _speaking.value = false
+            }
+
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                _pulse.update { it + 1 }
             }
 
             @Deprecated("Deprecated in Java")
@@ -123,18 +143,34 @@ class Speaker(context: Context) {
     }
 
     /** [male] picks a male on-device voice when one exists, else lowers the pitch (Arjun vs Asha). */
-    fun speak(text: String, languageTag: String, rate: Float = 1f, male: Boolean = false) {
+    fun speak(text: String, languageTag: String, rate: Float = 1f, male: Boolean = false, natural: Boolean = true) {
         if (!ready) return
         val locale = Locale.forLanguageTag(languageTag)
         if (tts.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) tts.language = locale
         val voice = runCatching {
-            tts.voices?.filter { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
-                ?.firstOrNull { v -> v.name.contains("male", true) && (male != v.name.contains("female", true)) }
+            val voices = tts.voices?.filter { it.locale.language == locale.language }.orEmpty()
+            // Prefer the highest-quality voice the phone has (network "neural" voices sound most human).
+            voices.filter { v -> v.name.contains("male", true) && (male != v.name.contains("female", true)) }.maxByOrNull { it.quality }
+                ?: voices.filter { !it.isNetworkConnectionRequired }.maxByOrNull { it.quality }
         }.getOrNull()
         if (voice != null) runCatching { tts.voice = voice }
-        tts.setPitch(if (male && voice == null) 0.82f else 1f)
-        tts.setSpeechRate(rate)
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bs-${text.hashCode()}")
+        val basePitch = if (male && voice == null) 0.82f else 1f
+        tts.stop()
+        turn++
+        val parts = if (natural) Humanize.plan(text, languageTag, turn) else listOf(Humanize.Part.Say(text))
+        parts.forEachIndexed { i, part ->
+            val id = "bs-$turn-$i"
+            if (i == parts.lastIndex) lastUtterance = id
+            when (part) {
+                is Humanize.Part.Say -> {
+                    tts.setSpeechRate(rate * part.rate)
+                    tts.setPitch(basePitch * part.pitch)
+                    tts.speak(part.text, TextToSpeech.QUEUE_ADD, null, id)
+                }
+                is Humanize.Part.Pause -> tts.playSilentUtterance(part.ms, TextToSpeech.QUEUE_ADD, id)
+                Humanize.Part.Sigh -> tts.playEarcon(SIGH, TextToSpeech.QUEUE_ADD, null, id)
+            }
+        }
     }
 
     fun stop() {
@@ -145,5 +181,79 @@ class Speaker(context: Context) {
     fun shutdown() {
         tts.stop()
         tts.shutdown()
+    }
+
+    private companion object {
+        const val SIGH = "[sigh]"
+
+        /** A soft exhale, made once on the phone: shaped breathy noise, 0.55 s, quiet. No recording is shipped. */
+        fun sighFile(context: Context): java.io.File {
+            val f = java.io.File(context.cacheDir, "sigh.wav")
+            if (f.exists()) return f
+            val rate = 22050
+            val n = (rate * 0.55).toInt()
+            val rnd = java.util.Random(7)
+            val pcm = ShortArray(n)
+            var lp = 0.0
+            var lp2 = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / n
+                val env = Math.sin(Math.PI * Math.pow(t, 0.6)) * Math.exp(-2.2 * t)   // quick in, long fading out
+                val white = rnd.nextGaussian()
+                lp += 0.18 * (white - lp)          // two low-pass stages → breathy, not hissy
+                lp2 += 0.35 * (lp - lp2)
+                pcm[i] = (lp2 * env * 9000).toInt().coerceIn(-32768, 32767).toShort()
+            }
+            java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(f))).use { out ->
+                fun le32(v: Int) { out.write(v and 0xff); out.write(v shr 8 and 0xff); out.write(v shr 16 and 0xff); out.write(v shr 24 and 0xff) }
+                fun le16(v: Int) { out.write(v and 0xff); out.write(v shr 8 and 0xff) }
+                out.writeBytes("RIFF"); le32(36 + n * 2); out.writeBytes("WAVE")
+                out.writeBytes("fmt "); le32(16); le16(1); le16(1); le32(rate); le32(rate * 2); le16(2); le16(16)
+                out.writeBytes("data"); le32(n * 2)
+                pcm.forEach { le16(it.toInt()) }
+            }
+            return f
+        }
+    }
+}
+
+/** How a reply is broken into spoken pieces. Pure logic, unit-tested. */
+object Humanize {
+    sealed interface Part {
+        data class Say(val text: String, val rate: Float = 1f, val pitch: Float = 1f) : Part
+        data class Pause(val ms: Long) : Part
+        data object Sigh : Part
+    }
+
+    private val sympathy = Regex("(?i)(bura laga|sorry|maaf|dukh|nuksaan bahut|ghabraiye mat|don't worry|i'm sorry|akeli nahi)")
+    private val opener = Regex("(?i)^(hmm|achha|acha|okay|ok|ji|haan|oh|theek|right|alright|namaste|hello)")
+    private val openersHi = listOf("Hmm… ", "Achha… ", "Ji… ")
+    private val openersEn = listOf("Hmm… ", "Okay… ", "Right… ")
+
+    fun plan(text: String, languageTag: String, turn: Int): List<Part> {
+        val out = mutableListOf<Part>()
+        var t = text.trim()
+        if (t.isEmpty()) return out
+        if (sympathy.containsMatchIn(t)) {
+            out += Part.Sigh
+            out += Part.Pause(120)
+        } else if (turn % 3 == 2 && !opener.containsMatchIn(t) && t.contains("?")) {
+            // Now and then, on questions, a thinking sound first, like a person would.
+            val list = if (languageTag.startsWith("en")) openersEn else openersHi
+            t = list[turn % list.size] + t
+        }
+        // Split on "…" (a pause) and on sentence ends (a breath).
+        val chunks = Regex("(?<=…)|(?<=\\.\\.\\.)|(?<=[.?!।])\\s+").split(t).map { it.trim() }.filter { it.isNotEmpty() }
+        chunks.forEachIndexed { i, chunk ->
+            val clean = chunk.removeSuffix("…").removeSuffix("...").trim()
+            if (clean.isNotEmpty()) {
+                // Small, deterministic variation per sentence: questions lift slightly at the end of the turn.
+                val wobble = ((i * 37 + turn * 11) % 7 - 3) / 100f
+                val question = clean.endsWith("?")
+                out += Part.Say(clean, rate = 1f + wobble, pitch = if (question) 1.04f else 1f - wobble / 2)
+            }
+            if (i < chunks.lastIndex) out += Part.Pause(if (chunk.endsWith("…") || chunk.endsWith("...")) 380 else 160)
+        }
+        return out
     }
 }

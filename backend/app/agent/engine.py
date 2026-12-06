@@ -1,24 +1,58 @@
 """Dialog engine for the single Sahayak agent.
 
-It speaks the `WS /v1/voice` event contract the app already renders (agent, typing, tool, slot, urgent,
-safety_stop, complete). Per turn: safety guard → route (if the topic is unknown) → extract slots → confirm
-numbers by reading them back → ask the next missing slot → hand off with a "needs you" tool card.
+It speaks the `WS /v1/voice` event contract the app renders (agent, typing, tool, slot, urgent, safety_stop,
+complete) plus `route` (the router moved the chat to another service) and `draft` (a ready-to-send document).
+Per turn: guardrails → router → extract slots → confirm numbers by reading them back → ask the next missing
+slot → when everything is known, prepare every draft so the user is one tap from filing.
+
+Replies are written here, not by a model. They carry light conversational texture ("Hmm…", "Achha,") and "…"
+marks a short pause, which the app's voice turns into a real pause.
 """
 
 from __future__ import annotations
 
+import logging
 import secrets
 import time
 from typing import Protocol
 
 from .. import nlu
+from . import guard, templates
 from .extract import free_text, rules
-from .topics import (HANG_UP, READ_BACK, RETRY, SAFETY, TOPICS, URGENT, WHICH, SlotDef, TopicDef, lang_key)
+from .router import route_with_model
+from .topics import HANG_UP, READ_BACK, RETRY, SAFETY, TOPICS, URGENT, WHICH, SlotDef, TopicDef, lang_key
 
-GREETING = {"hi": "Namaste! Main Sahayak hoon. Batayiye, kya hua?", "en": "Hello! I'm Sahayak. Tell me what happened."}
-ACK = {"hi": "Samajh gaya. ", "en": "Got it. "}
-FRAUD_TIP = {"hi": "Ek zaroori baat: OTP ya PIN mujhe kabhi mat batayiye. ", "en": "One thing: never tell me an OTP or PIN. "}
-AGAIN = {"hi": "Theek hai, dobara bataiye. ", "en": "Okay, please say it again. "}
+log = logging.getLogger("bs.engine")
+
+GREETING = {"hi": "Namaste! Main Sahayak hoon. Batayiye… kya hua?", "en": "Hello! I'm Sahayak. Tell me… what happened?"}
+ACKS = {
+    "hi": ["Achha… samajh gaya. ", "Hmm, theek hai. ", "Ji, likh liya. ", "Achha, aur… ", "Theek hai. "],
+    "en": ["Okay… got it. ", "Hmm, alright. ", "Right, noted. ", "Okay, and… ", "Alright. "],
+}
+EMPATHY = {
+    "Fraud": {"hi": "Oh… yeh sunke bura laga. Ghabraiye mat, hum saath mein jaldi karte hain. ",
+              "en": "Oh… I'm sorry that happened. Don't worry, we'll move fast together. "},
+    "Crop": {"hi": "Hmm… fasal ka nuksaan bahut bhaari hota hai. Chaliye, jaldi claim karte hain. ",
+             "en": "Hmm… losing a crop is hard. Let's get the claim moving quickly. "},
+    "Rail": {"hi": "Achha… chaliye, abhi theek karwate hain. ", "en": "Okay… let's get that fixed right away. "},
+}
+FRAUD_TIP = {"hi": "Ek zaroori baat… OTP ya PIN mujhe kabhi mat batayiye. ", "en": "One thing… never tell me an OTP or PIN. "}
+THINK = {"hi": "Ek second… ", "en": "One second… "}
+AGAIN = {"hi": "Koi baat nahi, dobara bataiye. ", "en": "No problem, please say it again. "}
+SCOPE = {"hi": "Maaf kijiye, main sirf in kaamon mein madad karta hoon: online fraud, fasal ka nuksaan, aur train ki shikayat. Inme se kya hua?",
+         "en": "Sorry, I can only help with online fraud, crop damage and train complaints. Which one is it?"}
+CALM = {"hi": "Main aapki madad ke liye hoon. Aaram se bataiye, kya hua?", "en": "I'm here to help. Take your time: what happened?"}
+SWITCH = {"hi": "Achha, ab {title} dekhte hain. Pehle wali baatein maine sambhaal ke rakhi hain. ",
+          "en": "Okay, let's look at the {title} now. I've kept what you told me before. "}
+DANGER = {
+    "Emergency": {"hi": "Yeh khatre ki baat hai… abhi 112 par call kijiye. Main yahin hoon.", "en": "This sounds dangerous… please call 112 now. I'm right here."},
+    "Women": {"hi": "Aap akeli nahi hain. 181 mahila helpline par baat kijiye. Agar abhi khatra hai to 112.",
+              "en": "You're not alone. Call the women helpline 181. If you're in danger right now, call 112."},
+}
+URGENT_DANGER = {"Emergency": {"hi": "Khatra hai to abhi 112 par call kijiye.", "en": "If anyone is in danger, call 112 now."},
+                 "Women": {"hi": "Mahila helpline 181. Khatra abhi hai to 112.", "en": "Women helpline 181. In danger right now? 112."}}
+DRAFTS_READY = {"hi": "Maine aapke liye sab taiyaar kar diya hai… har cheez bas ek tap door hai.",
+                "en": "I've prepared everything for you… each one is just a tap away."}
 UNKNOWN = "Not known"
 
 
@@ -27,11 +61,13 @@ class Extractor(Protocol):
 
 
 class Conversation:
-    def __init__(self, agent: str, lang: str, extractor: Extractor | None = None):
+    def __init__(self, agent: str, lang: str, extractor: Extractor | None = None, profile: dict | None = None):
         self.lang = lang_key(lang)
         self.topic: TopicDef | None = TOPICS.get(agent)
         self.extractor = extractor
+        self.profile = profile or {}
         self.filled: dict[str, str] = {}
+        self.parked: dict[str, dict[str, str]] = {}
         self.active: str | None = None
         self.confirming: str | None = None
         self.started = False
@@ -39,6 +75,7 @@ class Conversation:
         self.asked_which = False
         self.acked = False
         self.turns = 0
+        self.flags: list[str] = []
         self.last_seen = time.time()
         self._prefix = secrets.token_hex(2)
         self._n = 0
@@ -55,6 +92,9 @@ class Conversation:
     def _say(self, text: str) -> dict:
         return self._ev("agent", text=text)
 
+    def _ack(self) -> str:
+        return ACKS[self.lang][self.turns % len(ACKS[self.lang])]
+
     def _slot_def(self, key: str) -> SlotDef | None:
         return next((s for s in self.topic.slots if s.key == key), None) if self.topic else None
 
@@ -66,10 +106,12 @@ class Conversation:
         """Sent after a reconnect so the app's "Details so far" list matches the server."""
         if not self.topic:
             return []
-        out = [self._ev("slot", id=f"slot-{k}", key=k, label=self._label(k), value=v, state="filled") for k, v in self.filled.items()]
+        out = [self._ev("route", id="route", service=self.topic.id)]
+        out += [self._ev("slot", id=f"slot-{k}", key=k, label=self._label(k), value=v, state="filled") for k, v in self.filled.items()]
         if self.active and self.active not in self.filled:
             out.append(self._ev("slot", id=f"slot-{self.active}", key=self.active, label=self._label(self.active), value="Listening…", state="active"))
         if self.complete:
+            out += self._drafts()
             out.append(self._ev("complete"))
         return out
 
@@ -80,6 +122,7 @@ class Conversation:
         return sd.label if sd else key
 
     def _fill(self, key: str, value: str) -> dict:
+        value = guard.clean_value(key, value)
         self.filled[key] = value
         return self._ev("slot", id=f"slot-{key}", key=key, label=self._label(key), value=value, state="filled")
 
@@ -87,29 +130,51 @@ class Conversation:
 
     async def user_text(self, raw: str) -> list[dict]:
         self.last_seen = time.time()
-        text = raw.strip()[:1000]
+        check = guard.check_input(raw)
+        text = check.text
         if not text:
             return []
         self.turns += 1
+        self.flags += check.flags
         ev: list[dict] = []
 
         # 1. Safety: the phone already blocks secrets; this is the second line of defence.
-        if nlu.contains_secret(text):
+        if check.secret:
             ev.append(self._ev("safety_stop", text=SAFETY[self.lang]))
             ask = self._question(self.active) if self.active else ""
-            ev.append(self._say(SAFETY[self.lang].split(". ", 1)[-1] + (" " + ask if ask else "")))
+            ev.append(self._say(SAFETY[self.lang].split("— ", 1)[-1].split(". ", 1)[-1] + (" " + ask if ask else "")))
             return ev
+        if check.abusive and nlu.route(text) == "General":
+            return [self._say(CALM[self.lang])]
+        if check.out_of_scope and (self.topic is None or self.complete):
+            return [self._say(SCOPE[self.lang])]
+        if check.injection:
+            log.info("injection-like text treated as data (turn %s)", self.turns)
 
         ev.append(self._ev("typing"))
 
-        # 2. One assistant: pick the tool set from what the user said.
+        # 2. Router: one assistant, every service. Steering text never reaches the model.
+        model = None if check.injection else self.extractor
+        r = await route_with_model(text, self.topic.id if self.topic else None, model)
+        if r.service in ("Emergency", "Women"):
+            ev.append(self._ev("urgent", text=URGENT_DANGER[r.service][self.lang]))
+            tid = "emergency_112" if r.service == "Emergency" else "women_181"
+            draft = templates.render(next(t for t in templates.library() if t["id"] == tid), {}, self.lang)
+            if draft:
+                ev.append(draft)
+            ev.append(self._say(DANGER[r.service][self.lang]))
+            return ev
         if self.topic is None:
-            routed = nlu.route(text)
-            if routed == "General" and not self.asked_which:
-                self.asked_which = True
-                ev.append(self._say(WHICH[self.lang]))
-                return ev
-            self.topic = TOPICS["Fraud" if routed == "General" else routed]
+            if r.service == "General":
+                if not self.asked_which:
+                    self.asked_which = True
+                    ev.append(self._say(WHICH[self.lang]))
+                    return ev
+                r.service = "Fraud"
+            self.topic = TOPICS[r.service]
+            ev.append(self._ev("route", id="route", service=self.topic.id))
+        elif r.switch and r.service in TOPICS and r.service != self.topic.id and not self.confirming:
+            ev += self._switch_to(TOPICS[r.service])
 
         if not self.started:
             ev += self._start(text)
@@ -135,10 +200,10 @@ class Conversation:
                 return ev
             found.pop(key, None)
 
-        # 4. Model fills what the rules missed (optional).
+        # 4. Model fills what the rules missed (optional, never on steering text).
         pending = [s.key for s in self.topic.slots if s.key not in self.filled and s.key not in found]
-        if self.extractor and pending:
-            for k, v in (await self.extractor.extract(text, self.topic, pending, self.lang)).items():
+        if model and pending:
+            for k, v in (await model.extract(text, self.topic, pending, self.lang)).items():
                 found.setdefault(k, v)
 
         # 5. The slot being asked accepts free text, "pata nahi", or stays open.
@@ -146,11 +211,11 @@ class Conversation:
             sd = self._slot_def(self.active)
             if sd and sd.skippable and nlu.says_unknown(text):
                 found[self.active] = UNKNOWN
-            elif sd and not sd.strict and not (nlu.confirmation(text) is not None and len(text.split()) <= 2):
+            elif sd and not sd.strict and not check.injection and not (nlu.confirmation(text) is not None and len(text.split()) <= 2):
                 found[self.active] = free_text(text)
 
         # First fraud message usually *is* the story.
-        if self.topic.id == "Fraud" and self.turns == 1 and "story" not in self.filled and len(text.split()) >= 8:
+        if self.topic.id == "Fraud" and "story" not in self.filled and len(text.split()) >= 8 and not check.injection:
             found.setdefault("story", free_text(text))
 
         newly = []
@@ -166,7 +231,7 @@ class Conversation:
             if sd and sd.confirm and self.filled[key] != UNKNOWN:
                 self.confirming = key
                 self.active = None
-                ev.append(self._say(self._read_back(key)))
+                ev.append(self._say(THINK[self.lang] + self._read_back(key)))
                 return ev
 
         if self.active and self.active not in self.filled:
@@ -182,15 +247,27 @@ class Conversation:
         allowed = {s.key for s in self.topic.slots} | ({self.topic.handoff_slot[0]} if self.topic.handoff_slot else set())
         if key not in allowed:
             return []
-        self.filled[key] = free_text(value) if key != "amount" else value.strip()[:40]
+        self.filled[key] = guard.clean_value(key, value if key == "amount" else free_text(value))
         if key == self.confirming:
             self.confirming = None
-        if key == self.active and not self.complete:
+        if self.complete:
+            return self._drafts()  # drafts follow the corrected value
+        if key == self.active:
             self.active = None
             return self._ask_next()
         return []
 
     # ------------------------------------------------------------------ helpers
+
+    def _switch_to(self, topic: TopicDef) -> list[dict]:
+        if self.topic:
+            self.parked[self.topic.id] = dict(self.filled)
+        self.topic = topic
+        self.filled = dict(self.parked.pop(topic.id, {}))
+        self.active = self.confirming = None
+        self.started = self.complete = False
+        return [self._ev("route", id="route", service=topic.id),
+                self._say(SWITCH[self.lang].format(title=topic.title.lower()))]
 
     def _start(self, text: str) -> list[dict]:
         self.started = True
@@ -222,14 +299,22 @@ class Conversation:
             digits = nlu.english_digits(value)
         return READ_BACK[self.lang].format(label=self._label(key).split(" /")[0], digits=digits)
 
+    def _drafts(self) -> list[dict]:
+        out = []
+        for t in templates.select(self.topic.id, self.filled):
+            d = templates.render(t, self.filled, self.lang, self.profile.get("name", ""), self.profile.get("phone", ""))
+            if d:
+                out.append(d)
+        return out
+
     def _ask_next(self) -> list[dict]:
         nxt = next((s for s in self.topic.slots if s.required and s.key not in self.filled), None)
         if nxt:
             self.active = nxt.key
-            prefix = ""
+            prefix = self._ack()
             if not self.acked:
                 self.acked = True
-                prefix = ACK[self.lang] + (FRAUD_TIP[self.lang] if self.topic.id == "Fraud" else "")
+                prefix = EMPATHY[self.topic.id][self.lang] + (FRAUD_TIP[self.lang] if self.topic.id == "Fraud" else "")
             return [
                 self._ev("slot", id=f"slot-{nxt.key}", key=nxt.key, label=nxt.label, value="Listening…", state="active"),
                 self._say(prefix + nxt.ask[self.lang]),
@@ -239,11 +324,15 @@ class Conversation:
             return [self._say(self.topic.done[self.lang])]
         self.complete = True
         t = self.topic
-        ev = [self._ev("tool", id="handoff", tool=t.done_tool[0], action=t.done_tool[1], state="needs_you")]
+        ev = [self._ev("tool", id="templates", tool="TOOL · TEMPLATES", action="Finding the right forms and letters", state="running")]
+        drafts = self._drafts()
+        ev.append(self._ev("tool", id="templates", tool="TOOL · TEMPLATES", action=f"{len(drafts)} ready to send", state="done"))
+        ev += drafts
+        ev.append(self._ev("tool", id="handoff", tool=t.done_tool[0], action=t.done_tool[1], state="needs_you"))
         if t.handoff_slot and t.handoff_slot[0] not in self.filled:
             key, label = t.handoff_slot
             ev.append(self._ev("slot", id=f"slot-{key}", key=key, label=label, value="Tap to add", state="active"))
-        ev.append(self._say(t.done[self.lang]))
+        ev.append(self._say(t.done[self.lang] + " " + DRAFTS_READY[self.lang]))
         ev.append(self._ev("complete"))
         return ev
 
@@ -251,8 +340,9 @@ class Conversation:
 class SessionRegistry:
     """Keeps conversations for a short while so a dropped connection can resume (`?session=`)."""
 
-    def __init__(self, ttl_s: int):
+    def __init__(self, ttl_s: int, max_items: int = 5000):
         self.ttl = ttl_s
+        self.max = max_items
         self._items: dict[str, tuple[str, Conversation]] = {}
 
     def get(self, session_id: str, owner: str) -> Conversation | None:
@@ -262,6 +352,11 @@ class SessionRegistry:
 
     def put(self, session_id: str, owner: str, conv: Conversation) -> None:
         self._gc()
+        if session_id in self._items and self._items[session_id][0] != owner:
+            return  # someone else's id: never overwrite their conversation
+        if len(self._items) >= self.max:  # memory cap: drop the oldest
+            oldest = min(self._items, key=lambda k: self._items[k][1].last_seen)
+            del self._items[oldest]
         self._items[session_id] = (owner, conv)
 
     def _gc(self) -> None:
