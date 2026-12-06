@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="talk"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_mic"
+        android:shortcutShortLabel="@string/shortcut_talk"
+        android:shortcutLongLabel="@string/shortcut_talk">
+        <intent
+            android:action="com.bolosahayak.app.ACTION_SHORTCUT"
+            android:targetPackage="com.bolosahayak.app"
+            android:targetClass="com.bolosahayak.app.MainActivity">
+            <extra android:name="bs.shortcut" android:value="listen" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="scam"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_shield"
+        android:shortcutShortLabel="@string/shortcut_scam"
+        android:shortcutLongLabel="@string/shortcut_scam">
+        <intent
+            android:action="com.bolosahayak.app.ACTION_SHORTCUT"
+            android:targetPackage="com.bolosahayak.app"
+            android:targetClass="com.bolosahayak.app.MainActivity">
+            <extra android:name="bs.shortcut" android:value="Fraud" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="crop"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_sprout"
+        android:shortcutShortLabel="@string/shortcut_crop"
+        android:shortcutLongLabel="@string/shortcut_crop">
+        <intent
+            android:action="com.bolosahayak.app.ACTION_SHORTCUT"
+            android:targetPackage="com.bolosahayak.app"
+            android:targetClass="com.bolosahayak.app.MainActivity">
+            <extra android:name="bs.shortcut" android:value="Crop" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="rail"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_train"
+        android:shortcutShortLabel="@string/shortcut_rail"
+        android:shortcutLongLabel="@string/shortcut_rail">
+        <intent
+            android:action="com.bolosahayak.app.ACTION_SHORTCUT"
+            android:targetPackage="com.bolosahayak.app"
+            android:targetClass="com.bolosahayak.app.MainActivity">
+            <extra android:name="bs.shortcut" android:value="Rail" />
+        </intent>
+    </shortcut>
+</shortcuts>

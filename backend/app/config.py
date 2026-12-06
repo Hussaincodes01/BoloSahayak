@@ -1,0 +1,71 @@
+"""Settings from environment variables (prefix BS_) or a local .env file. See .env.example."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="BS_", env_file=".env", extra="ignore")
+
+    env: Literal["dev", "prod"] = "dev"
+    version: str = "2026-12-06"
+
+    # Storage: "memory" for local runs and tests, "firestore" on Google Cloud.
+    store: Literal["memory", "firestore"] = "memory"
+    gcp_project: str | None = None
+    firestore_database: str = "(default)"
+
+    # 32-byte key, base64. Encrypts case slots, phone numbers and names at rest (AES-256-GCM).
+    # Keep it in Secret Manager; generate with:  python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"
+    field_key: str | None = None
+
+    # Gemini. Without a key the agent uses the rule extractor only and /live-token returns 503 in prod.
+    gemini_api_key: str | None = None
+    gemini_text_model: str = "gemini-flash-latest"
+    gemini_live_model: str = "gemini-3.8-live"
+    llm_timeout_s: float = 4.0
+
+    # Optional Google sign-in: the Android/web OAuth client id the ID token is issued for.
+    google_client_id: str | None = None
+
+    # Firebase App Check (Play Integrity): off → ignore, log → verify and log failures, enforce → reject.
+    app_check: Literal["off", "log", "enforce"] = "off"
+
+    # Login OTP by SMS. "console" only logs the code (dev). "twilio" or "webhook" (MSG91, Fast2SMS, … behind your URL).
+    sms_provider: Literal["console", "twilio", "webhook"] = "console"
+    twilio_sid: str | None = None
+    twilio_token: str | None = None
+    twilio_from: str | None = None
+    sms_webhook_url: str | None = None
+    sms_webhook_secret: str | None = None
+    dev_otp_code: str | None = "123456"  # fixed code in dev only; ignored in prod
+
+    otp_ttl_s: int = 300
+    otp_max_attempts: int = 5
+    token_ttl_days: int = 90
+    session_ttl_s: int = 1800
+
+    require_install_id: bool = True
+    privacy_url: str = "https://bolosahayak.example/privacy"
+    grievance_email: str = "grievance@bolosahayak.example"
+
+    @model_validator(mode="after")
+    def _prod_checks(self) -> "Settings":
+        if self.env == "prod":
+            missing = [name for name, value in (("BS_FIELD_KEY", self.field_key),) if not value]
+            if missing:
+                raise ValueError(f"Set {', '.join(missing)} in production")
+            if self.sms_provider == "console":
+                raise ValueError("BS_SMS_PROVIDER=console only works in dev")
+            self.dev_otp_code = None
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,6 @@
+-r requirements.txt
+google-cloud-firestore>=2.19
+google-genai>=1.0
+google-auth>=2.35
+firebase-admin>=6.5
+requests>=2.32

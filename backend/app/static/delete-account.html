@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete your BoloSahayak account</title>
+<style>
+  :root { --brand:#F26B3A; --ink:#1F1A17; --muted:#756B66; --bg:#FFF6F1; --card:#fff; --line:#F0E3DB; --red:#E0453A; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink);
+         background: linear-gradient(#FDDCCB, var(--bg) 40%, #fff); min-height:100vh; }
+  main { max-width: 520px; margin: 0 auto; padding: 40px 20px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p, li { color: var(--muted); line-height: 1.5; }
+  .card { background: var(--card); border-radius: 20px; padding: 20px; margin: 20px 0; box-shadow: 0 4px 16px rgba(150,90,60,.08); }
+  label { display:block; font-weight:600; font-size:14px; margin: 12px 0 6px; }
+  input { width:100%; padding:14px 16px; border:1px solid var(--line); border-radius:14px; font-size:16px; }
+  button { width:100%; margin-top:14px; padding:14px; border:0; border-radius:999px; background:var(--brand); color:#fff; font-size:16px; font-weight:600; cursor:pointer; }
+  button.danger { background: var(--red); }
+  button:disabled { opacity:.5; cursor:default; }
+  .msg { margin-top: 12px; font-size: 14px; }
+  .ok { color: #2E9E5B; } .err { color: var(--red); }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Delete your account</h1>
+  <p>This removes your BoloSahayak account, your saved cases and your sign-ins from our servers.
+     Complaints you already filed with 1930, cybercrime.gov.in, your crop insurer or Rail Madad stay with them.</p>
+  <p><b>Used the app without an account?</b> Open the app › Profile › <i>Delete my data</i>. It deletes everything saved for that phone.</p>
+
+  <div class="card" id="step1">
+    <label for="phone">Mobile number you signed in with</label>
+    <input id="phone" inputmode="tel" placeholder="98765 43210" autocomplete="tel">
+    <button id="send">Send code</button>
+    <div class="msg" id="m1"></div>
+  </div>
+
+  <div class="card hidden" id="step2">
+    <label for="code">6-digit code from the SMS</label>
+    <input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+    <button class="danger" id="del">Delete my account</button>
+    <div class="msg" id="m2"></div>
+  </div>
+
+  <p style="font-size:13px">BoloSahayak is not affiliated with any government body.</p>
+</main>
+<script>
+  const api = (p, body, token) => fetch('/v1/' + p, { method: 'POST',
+    headers: Object.assign({ 'content-type': 'application/json', 'x-install-id': 'web-delete-request' }, token ? { authorization: 'Bearer ' + token } : {}),
+    body: JSON.stringify(body) });
+  let requestId = null;
+  const say = (id, text, ok) => { const el = document.getElementById(id); el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'err'); };
+  document.getElementById('send').onclick = async (e) => {
+    e.target.disabled = true;
+    const r = await api('auth/otp', { phone: document.getElementById('phone').value });
+    e.target.disabled = false;
+    if (!r.ok) { say('m1', 'Check the number and try again.', false); return; }
+    requestId = (await r.json()).request_id;
+    say('m1', 'Code sent by SMS.', true);
+    document.getElementById('step2').classList.remove('hidden');
+  };
+  document.getElementById('del').onclick = async (e) => {
+    e.target.disabled = true;
+    const v = await api('auth/otp/verify', { request_id: requestId, code: document.getElementById('code').value });
+    if (!v.ok) { e.target.disabled = false; say('m2', 'Wrong or expired code.', false); return; }
+    const token = (await v.json()).token;
+    const d = await api('me/delete', { reason: 'web request' }, token);
+    if (d.ok) { say('m2', 'Your account and saved cases are deleted.', true); }
+    else { e.target.disabled = false; say('m2', 'Something went wrong. Please try again.', false); }
+  };
+</script>
+</body>
+</html>

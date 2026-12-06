@@ -1,0 +1,22 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+*.keystore
+!debug.keystore
+
+# Python (backend-mock)
+__pycache__/
+*.pyc
+.venv/
+
+# Built APKs are attached to releases, not committed
+/dist/
+.pytest_cache/

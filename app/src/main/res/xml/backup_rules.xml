@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Cases (UTR, bank, amounts), the profile (phone) and the photo stay on this phone only. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="file" path="datastore/" />
+    <exclude domain="file" path="cases.json" />
+    <exclude domain="file" path="cases.json.tmp" />
+    <exclude domain="file" path="profile.json" />
+    <exclude domain="file" path="avatar.jpg" />
+</full-backup-content>

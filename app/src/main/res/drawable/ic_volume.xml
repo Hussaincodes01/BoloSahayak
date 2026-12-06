@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from Figma icon/volume -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M11 5L6 9H2V15H6L11 19V5Z"
+        android:strokeColor="#FF1F1A17"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15.5 8.5C16.4161 9.43464 16.9293 10.6912 16.9293 12C16.9293 13.3088 16.4161 14.5654 15.5 15.5"
+        android:strokeColor="#FF1F1A17"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M19 5C20.8323 6.86929 21.8586 9.38247 21.8586 12C21.8586 14.6175 20.8323 17.1307 19 19"
+        android:strokeColor="#FF1F1A17"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+. Same rule as backup_rules.xml: personal case data never goes to cloud backup or a new phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="cases.json" />
+        <exclude domain="file" path="cases.json.tmp" />
+        <exclude domain="file" path="profile.json" />
+        <exclude domain="file" path="avatar.jpg" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="cases.json" />
+        <exclude domain="file" path="cases.json.tmp" />
+        <exclude domain="file" path="profile.json" />
+        <exclude domain="file" path="avatar.jpg" />
+    </device-transfer>
+</data-extraction-rules>

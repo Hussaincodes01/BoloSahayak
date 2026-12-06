@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BoloSahayak</string>
+    <string name="mic_notification_channel">Voice session</string>
+    <string name="mic_notification_channel_desc">Shown while BoloSahayak is listening to you</string>
+    <string name="shortcut_talk">Talk to Sahayak</string>
+    <string name="shortcut_scam">Report a scam</string>
+    <string name="shortcut_crop">Crop claim</string>
+    <string name="shortcut_rail">Rail complaint</string>
+    <string name="voice_stop">Stop</string>
+</resources>

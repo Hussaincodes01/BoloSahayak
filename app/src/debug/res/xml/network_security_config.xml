@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only: allow plain http:// so the app can reach a backend running on your computer
+  (emulator: http://10.0.2.2:8080/v1/, phone on the same Wi-Fi: http://192.168.x.x:8080/v1/).
+  Release builds use the platform default: HTTPS only.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

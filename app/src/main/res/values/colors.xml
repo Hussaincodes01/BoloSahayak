@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_primary">#F26B3A</color>
+    <color name="brand_splash">#EE5E29</color>
+    <color name="brand_gradient_start">#FF9B68</color>
+    <color name="brand_gradient_end">#E9501C</color>
+    <color name="page_top">#FDDCCB</color>
+    <color name="white">#FFFFFF</color>
+</resources>
