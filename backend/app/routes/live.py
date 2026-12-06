@@ -171,10 +171,11 @@ class LiveBridge:
         """Returns events for the app and, if needed, a note for the model."""
         self.user_turn += text
         scrubbed = nlu.scrub(self.user_turn)
-        events = [{"type": "transcript", "id": f"u{self.turn_no}", "role": "user", "text": scrubbed}]
+        events = [{"type": "transcript", "id": f"live-u{self.turn_no}", "role": "user", "text": scrubbed}]
         note = None
         if nlu.contains_secret(self.user_turn):
             events.append(self.conv._ev("safety_stop", text="Never share an OTP, PIN, CVV or card number, not even with me."))
+            events[0]["text"] = nlu.scrub(self.user_turn)
             note = ("[App safety note] The user just started saying a secret code. Do not repeat it. Gently tell them "
                     "never to share an OTP, PIN or card number with anyone, then continue.")
         return events, note
@@ -187,7 +188,7 @@ class LiveBridge:
 
     def agent_said(self, text: str) -> tuple[list[dict], str | None]:
         self.agent_turn += text
-        events = [{"type": "transcript", "id": f"a{self.turn_no}", "role": "agent", "text": self.agent_turn}]
+        events = [{"type": "transcript", "id": f"live-a{self.turn_no}", "role": "agent", "text": self.agent_turn}]
         if self.blocked_turn == self.turn_no:
             return [], None
         check = guard.check_output(self.agent_turn)

@@ -95,7 +95,8 @@ object ServiceLocator {
             cases = caseRepo
             auth = RemoteAuthRepository(api, tokens, settings, profiles, caseRepo)
             helplines = RemoteHelplineRepository(api, settings)
-            assistant = ProxyAssistantRepository(client)
+            val proxy = ProxyAssistantRepository(client)
+            assistant = proxy
             feedback = RemoteFeedbackRepository(api)
             appScope.launch {
                 tokens.installId = settings.installId()
@@ -105,6 +106,8 @@ object ServiceLocator {
                 // Cases saved offline go up as soon as the phone is online again.
                 launch { connectivity.online.collect { online -> if (online) caseRepo.refresh() } }
                 profiles.refresh()
+                // Natural voice is used only when the server says it can run it.
+                runCatching { api.config(settings.current().language.tag.substringBefore('-')) }.onSuccess { proxy.liveVoice = it.liveVoice }
             }
         }
     }

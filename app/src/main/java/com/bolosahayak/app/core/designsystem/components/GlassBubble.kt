@@ -17,7 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -59,8 +59,9 @@ fun GlassBubble(
 ) {
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        val start = withFrameMillis { it }
-        while (true) withFrameMillis { time = (it - start) / 1000f }
+        // withInfiniteAnimationFrameMillis lets tests and "remove animations" settings pause the loop.
+        val start = withInfiniteAnimationFrameMillis { it }
+        while (true) withInfiniteAnimationFrameMillis { time = (it - start) / 1000f }
     }
     val speak by animateFloatAsState(speakLevel.coerceIn(0f, 1f), tween(140, easing = LinearOutSlowInEasing), label = "speak")
     val listen by animateFloatAsState(listenLevel.coerceIn(0f, 1f), tween(220, easing = FastOutSlowInEasing), label = "listen")

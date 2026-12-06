@@ -30,7 +30,7 @@ class PqEnvelopeTest {
     private val pinned = vec["sig_public"]!!.jsonPrimitive.content
 
     @Test fun signedKeysVerifyAgainstThePinnedKey() {
-        assertNotNull(PqEnvelope.verify(doc, pinned))
+        assertNotNull(PqEnvelope.verifyOrThrow(doc, pinned))
     }
 
     @Test fun swappedKeyIsRejected() {

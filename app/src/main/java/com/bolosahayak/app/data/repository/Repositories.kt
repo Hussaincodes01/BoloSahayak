@@ -92,6 +92,18 @@ interface AssistantSession {
     fun dismissSafetyStop()
 
     fun close()
+
+    /** True while natural voice is in use (false after it fell back to the standard voice). Null for text sessions. */
+    val naturalVoice: StateFlow<Boolean>? get() = null
+
+    /** Natural voice only: loudness of the assistant's voice (0..1). Null for text-and-TTS sessions. */
+    val voiceLevel: StateFlow<Float>? get() = null
+
+    /** Natural voice only: the microphone is streaming to the assistant. */
+    val micOn: StateFlow<Boolean>? get() = null
+
+    /** Natural voice only: start or stop streaming the microphone (after the permission was granted). */
+    fun setMicStreaming(on: Boolean) = Unit
 }
 
 interface AssistantRepository {

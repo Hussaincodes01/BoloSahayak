@@ -49,7 +49,9 @@ object PqEnvelope {
      * Checks the ML-DSA-65 signature on `GET /v1/keys` against the key pinned at build time.
      * Returns null (seal nothing, send over TLS only) if the signature is wrong or the keys look malformed.
      */
-    fun verify(doc: PqKeysDto, pinnedSigningKey: String): Keys? = runCatching {
+    fun verify(doc: PqKeysDto, pinnedSigningKey: String): Keys? = runCatching { verifyOrThrow(doc, pinnedSigningKey) }.getOrNull()
+
+    fun verifyOrThrow(doc: PqKeysDto, pinnedSigningKey: String): Keys {
         val mlkem = unb64(doc.mlkem768)
         val x = unb64(doc.x25519)
         require(mlkem.size == 1184 && x.size == 32 && doc.suite == "X25519MLKEM768-HKDF-SHA256-AES256GCM")
@@ -58,10 +60,10 @@ object PqEnvelope {
             signer.init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, unb64(pinnedSigningKey)))
             val msg = canonical(doc)
             signer.update(msg, 0, msg.size)
-            require(signer.verifySignature(unb64(doc.sig))) { "bad signature" }
+            require(signer.verifySignature(unb64(doc.sig))) { "bad signature over ${String(msg)}" }
         }
-        Keys(doc.kid, mlkem, x)
-    }.getOrNull()
+        return Keys(doc.kid, mlkem, x)
+    }
 
     /** The signed bytes: the document without `sig`, keys sorted, no spaces (same as pq.canonical on the server). */
     fun canonical(doc: PqKeysDto): ByteArray {

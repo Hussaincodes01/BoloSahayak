@@ -97,6 +97,37 @@ The app contract is unchanged; additions are `DELETE /v1/cases/{id}`, `GET /v1/m
 | Login | Optional; install id by default | Mandatory accounts | When cases need to move between phones |
 | Encryption | App-level AES-GCM per field | Cloud KMS CMEK (costs money and has a 0 quota for CMEK Firestore by default) | Enterprise or government partners ask for it |
 
-## 6. What changed in the app (bugs fixed)
+## 6. Version 2 additions
+
+### One agent, one router
+Every turn goes through `agent/router.py`: Fraud (1930), Crop (14447), Rail (139), Emergency (112), Women (181).
+Rules decide first; Gemini is asked only when rules can't tell, and may only answer one of those names. The router
+can move a conversation mid-chat ("aur train mein mera phone bhi chori ho gaya") and keeps the earlier details parked.
+
+### One tap from the complaint: the template library
+`agent/templates/templates.json` is shared by the server and the app. When a case is complete the agent picks the
+templates that fit the facts (UPI vs card vs net-banking letter, 139 SMS, cybercrime field sheet, PMFBY letter, call
+scripts) and sends each as a `draft` event. The app shows a card whose single button dials, opens the SMS or mail app
+with everything filled, or opens the official portal with every field ready to copy. The voice model can also ask for a
+specific one (`find_template`).
+
+### Natural voice
+```
+phone mic 16 kHz ──► /v1/live (Cloud Run) ──► Gemini Live native audio (affective dialog)
+phone speaker   ◄── 24 kHz voice + events ◄──   tools run in our engine, transcripts checked by the guard
+```
+Without a Gemini key, or if the live socket fails, the app falls back to the text socket and on-device TTS, which is
+paced like speech: "…" becomes a pause, sentences vary slightly in speed and pitch, a soft generated sigh comes before
+sympathetic lines, and a light "Hmm…" opens some questions.
+
+### Glass bubble
+`GlassBubble.kt`: an AGSL shader on Android 13+ (refraction, Fresnel rim, specular glints, caustics, a wobbling
+surface) driven by the assistant's voice level (real PCM loudness in natural voice, word-by-word pulses with TTS) and
+the microphone level. Android 8–12 get a Canvas version with the same motion.
+
+### Guardrails and post-quantum crypto
+See `SECURITY_REVIEW.md` for the full list and test evidence.
+
+## 7. What changed in the app (bugs fixed)
 
 See the list in the README's "Backend and fixes" section; every fix has a test in `backend/tests` or `app/src/test`.

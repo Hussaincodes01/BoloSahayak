@@ -59,6 +59,8 @@ data class LiveTokenDto(
 @Serializable
 data class AgentConfigDto(
     val version: String,
+    /** The server can run natural voice (Gemini Live native audio at /v1/live). */
+    @SerialName("live_voice") val liveVoice: Boolean = false,
     val helplines: List<HelplineDto> = emptyList(),
     val links: Map<String, String> = emptyMap(),
     val agents: List<AgentPackDto> = emptyList(),
@@ -115,6 +117,8 @@ data class SessionEventDto(
     val body: String? = null,
     val fields: List<DraftFieldDto> = emptyList(),
     val primary: Boolean = false,
+    // "transcript": role is "user" or "agent".
+    val role: String? = null,
     // "level": loudness of the assistant's voice (0..1), drives the glass bubble in live voice.
     val level: Float? = null,
 )

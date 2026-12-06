@@ -153,9 +153,14 @@ fun ChatScreen(
     var editing by remember { mutableStateOf<Slot?>(null) }
     val list = rememberLazyListState()
 
-    val listening = speechState is SpeechState.Listening
+    // Natural voice (server-side Gemini Live): audio streams both ways, no on-device recogniser or TTS.
+    val live by (session.naturalVoice ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val liveLevel by (session.voiceLevel ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0f) }).collectAsState()
+    val liveMic by (session.micOn ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val listening = if (live) liveMic else speechState is SpeechState.Listening
     val askMic = rememberMicPermission { granted ->
         if (!granted) onMicDenied()
+        else if (live) session.setMicStreaming(true)
         else if (speech.isAvailable) speech.start(language.tag)
         else session.answerWithSample()
     }
@@ -197,7 +202,7 @@ fun ChatScreen(
     var spokenCount by remember { mutableStateOf(-1) }
     LaunchedEffect(state.items.size, state.agentTyping, state.complete) {
         val agentTurns = state.items.filterIsInstance<ChatItem.Agent>()
-        if (spokenCount >= 0 && agentTurns.size > spokenCount && settings?.readAloud != false) {
+        if (!live && spokenCount >= 0 && agentTurns.size > spokenCount && settings?.readAloud != false) {
             val text = agentTurns.last().text.let { t ->
                 // "Read numbers digit by digit" (38): PNR/UTR are spoken one digit at a time.
                 if (settings?.readDigits != false) t.replace(Regex("\\d{4,}")) { m -> m.value.toList().joinToString(" ") } else t
@@ -236,9 +241,10 @@ fun ChatScreen(
             // Voice mode: the glass bubble ripples with Sahayak's voice and with the user's microphone.
             val speaking by speaker.speaking.collectAsState()
             val pulse by speaker.pulse.collectAsState()
-            val voiceLevel = rememberVoiceLevel(pulse, speaking)
+            val ttsLevel = rememberVoiceLevel(pulse, speaking)
+            val voiceLevel = if (live) liveLevel else ttsLevel
             AnimatedVisibility(
-                visible = !typingMode && (speaking || listening || state.agentTyping),
+                visible = !typingMode && (live || speaking || listening || state.agentTyping),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
@@ -246,9 +252,9 @@ fun ChatScreen(
                     GlassBubble(
                         size = 132.dp,
                         speakLevel = voiceLevel,
-                        listenLevel = if (listening) (speechState as? SpeechState.Listening)?.level ?: 0.2f else 0f,
+                        listenLevel = if (listening) (speechState as? SpeechState.Listening)?.level ?: 0.25f else 0f,
                         thinking = state.agentTyping,
-                        modifier = Modifier.pressable(haptic = true) { speaker.stop() },
+                        modifier = Modifier.pressable(haptic = true) { if (live) session.setMicStreaming(!liveMic) else speaker.stop() },
                     )
                 }
             }
@@ -263,7 +269,8 @@ fun ChatScreen(
                 onMicClick = {
                     typingMode = false
                     speaker.stop()
-                    if (listening) speech.stop() else if (context.hasMic() && !speech.isAvailable) session.answerWithSample() else askMic()
+                    if (live) { if (liveMic) session.setMicStreaming(false) else askMic() }
+                    else if (listening) speech.stop() else if (context.hasMic() && !speech.isAvailable) session.answerWithSample() else askMic()
                 },
                 onSend = { text ->
                     session.send(text)

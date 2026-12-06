@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     gemini_text_model: str = "gemini-flash-latest"
     # Native-audio Live model: natural voice with pauses, fillers and emotional tone ("affective dialog").
-    gemini_live_model: str = "gemini-live-2.5-flash-native-audio"
+    gemini_live_model: str = "gemini-2.5-flash-native-audio-preview-12-2025"  # Gemini API id; Vertex uses gemini-live-2.5-flash-native-audio
     gemini_voice: str = "Aoede"
     llm_timeout_s: float = 4.0
 

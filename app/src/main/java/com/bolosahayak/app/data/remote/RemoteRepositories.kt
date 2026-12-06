@@ -187,8 +187,12 @@ class ProxyAssistantRepository(
     private val client: OkHttpClient,
     private val baseUrl: String = BuildConfig.API_BASE_URL,
 ) : AssistantRepository {
+    /** Set from `GET /v1/config` (`live_voice`): the server can speak with Gemini's natural native-audio voice. */
+    @Volatile var liveVoice: Boolean = false
+
     override fun open(topic: Topic, language: Language, opening: String?): AssistantSession =
-        ProxyAssistantSession(client, baseUrl, topic, language, opening)
+        if (liveVoice) LiveAssistantSession(client, baseUrl, topic, language, opening) { ProxyAssistantSession(client, baseUrl, topic, language, null) }
+        else ProxyAssistantSession(client, baseUrl, topic, language, opening)
 
     // Routing and the secret guard also run on-device so a secret never leaves the phone.
     override fun classify(utterance: String): Topic = RuleNlu.route(utterance)
@@ -266,49 +270,7 @@ private class ProxyAssistantSession(
         if (s == null || !_state.value.connected || !s.send(json)) outbox.add(json)
     }
 
-    /** Accepts "needs_you", "NEEDS_YOU" or "NeedsYou" for [ToolState.NeedsYou]. */
-    private inline fun <reified E : Enum<E>> enumOf(value: String?, default: E): E {
-        val wanted = value?.replace("_", "")?.lowercase() ?: return default
-        return enumValues<E>().firstOrNull { it.name.lowercase() == wanted } ?: default
-    }
-
-    private fun apply(e: SessionEventDto) = _state.update { s ->
-        val id = e.id ?: "r${counter++}"
-        when (e.type) {
-            "agent" -> s.copy(items = s.items + ChatItem.Agent(id, e.text.orEmpty()), agentTyping = false)
-            "typing" -> s.copy(agentTyping = true)
-            "tool" -> {
-                val st = enumOf(e.state, ToolState.Running)
-                val tool = ChatItem.Tool(id, e.tool.orEmpty(), e.action.orEmpty(), st)
-                if (s.items.any { it.id == id }) s.copy(items = s.items.map { if (it.id == id) tool else it }) else s.copy(items = s.items + tool)
-            }
-            "slot" -> {
-                val st = enumOf(e.state, SlotStatus.Filled)
-                val slot = Slot(e.key.orEmpty(), e.label.orEmpty(), e.value.orEmpty(), st)
-                if (s.slots.any { it.key == slot.key }) s.copy(slots = s.slots.map { if (it.key == slot.key) slot else it }) else s.copy(slots = s.slots + slot)
-            }
-            "urgent" -> s.copy(urgentBanner = e.text)
-            "safety_stop" -> s.copy(
-                safetyStop = true,
-                items = s.items + ChatItem.Safety(id, "I stopped you", e.text ?: "Never share an OTP, PIN, CVV or card number, not even with me."),
-            )
-            "complete" -> s.copy(complete = true, agentTyping = false)
-            // The router moved the chat to another service (one agent, many services).
-            "route" -> Topic.entries.firstOrNull { it.name == e.service && it != Topic.General }?.let { s.copy(topic = it) } ?: s
-            "draft" -> {
-                val d = ChatItem.Draft(
-                    id = id, template = e.template.orEmpty(), channel = e.channel.orEmpty(), to = e.to.orEmpty(),
-                    title = e.title.orEmpty(), action = e.action.orEmpty(), subject = e.subject.orEmpty(), body = e.body.orEmpty(),
-                    fields = e.fields.map { com.bolosahayak.app.data.model.DraftField(it.label, it.value) }, primary = e.primary,
-                )
-                // Never show a draft that points somewhere outside the allow-list, whatever the server sent.
-                if (!com.bolosahayak.app.core.templates.DraftTemplates.allowed(d.channel, d.to)) s
-                else if (s.items.any { it.id == id }) s.copy(items = s.items.map { if (it.id == id) d else it })
-                else s.copy(items = s.items + d)
-            }
-            else -> s
-        }
-    }
+    private fun apply(e: SessionEventDto) = _state.update { s -> s.applyEvent(e, e.id ?: "r${counter++}") }
 
     override fun send(text: String) {
         if (RuleNlu.containsSecret(text)) {
@@ -343,5 +305,57 @@ private class ProxyAssistantSession(
         retryScope.cancel()
         outbox.clear()
         socket?.close(1000, "closed by user")
+    }
+}
+
+/** Accepts "needs_you", "NEEDS_YOU" or "NeedsYou" for [ToolState.NeedsYou]. */
+internal inline fun <reified E : Enum<E>> enumOf(value: String?, default: E): E {
+    val wanted = value?.replace("_", "")?.lowercase() ?: return default
+    return enumValues<E>().firstOrNull { it.name.lowercase() == wanted } ?: default
+}
+
+/** One server event applied to the chat state. Shared by the text socket and the natural-voice socket. */
+internal fun SessionState.applyEvent(e: SessionEventDto, id: String): SessionState {
+    val s = this
+    return when (e.type) {
+        "agent" -> s.copy(items = s.items + ChatItem.Agent(id, e.text.orEmpty()), agentTyping = false)
+        "typing" -> s.copy(agentTyping = true)
+        "tool" -> {
+            val st = enumOf(e.state, ToolState.Running)
+            val tool = ChatItem.Tool(id, e.tool.orEmpty(), e.action.orEmpty(), st)
+            if (s.items.any { it.id == id }) s.copy(items = s.items.map { if (it.id == id) tool else it }) else s.copy(items = s.items + tool)
+        }
+        "slot" -> {
+            val st = enumOf(e.state, SlotStatus.Filled)
+            val slot = Slot(e.key.orEmpty(), e.label.orEmpty(), e.value.orEmpty(), st)
+            if (s.slots.any { it.key == slot.key }) s.copy(slots = s.slots.map { if (it.key == slot.key) slot else it }) else s.copy(slots = s.slots + slot)
+        }
+        "urgent" -> s.copy(urgentBanner = e.text)
+        "safety_stop" -> s.copy(
+            safetyStop = true,
+            items = s.items + ChatItem.Safety(id, "I stopped you", e.text ?: "Never share an OTP, PIN, CVV or card number, not even with me."),
+        )
+        "complete" -> s.copy(complete = true, agentTyping = false)
+        // The router moved the chat to another service (one agent, many services).
+        "route" -> Topic.entries.firstOrNull { it.name == e.service && it != Topic.General }?.let { s.copy(topic = it) } ?: s
+        "draft" -> {
+            val d = ChatItem.Draft(
+                id = id, template = e.template.orEmpty(), channel = e.channel.orEmpty(), to = e.to.orEmpty(),
+                title = e.title.orEmpty(), action = e.action.orEmpty(), subject = e.subject.orEmpty(), body = e.body.orEmpty(),
+                fields = e.fields.map { com.bolosahayak.app.data.model.DraftField(it.label, it.value) }, primary = e.primary,
+            )
+            // Never show a draft that points somewhere outside the allow-list, whatever the server sent.
+            if (!com.bolosahayak.app.core.templates.DraftTemplates.allowed(d.channel, d.to)) s
+            else if (s.items.any { it.id == id }) s.copy(items = s.items.map { if (it.id == id) d else it })
+            else s.copy(items = s.items + d)
+        }
+        // Natural voice: live transcripts update in place as the words arrive.
+        "transcript" -> {
+            val item: ChatItem = if (e.role == "user") ChatItem.User(id, e.text.orEmpty()) else ChatItem.Agent(id, e.text.orEmpty())
+            if (s.items.any { it.id == id }) s.copy(items = s.items.map { if (it.id == id) item else it }, agentTyping = false)
+            else s.copy(items = s.items + item, agentTyping = false)
+        }
+        "guard" -> s.copy(items = s.items + ChatItem.Safety(id, "Reply stopped", e.text.orEmpty()))
+        else -> s
     }
 }
