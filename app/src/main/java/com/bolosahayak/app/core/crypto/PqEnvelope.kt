@@ -56,8 +56,18 @@ object PqEnvelope {
         val x = unb64(doc.x25519)
         require(mlkem.size == 1184 && x.size == 32 && doc.suite == "X25519MLKEM768-HKDF-SHA256-AES256GCM")
         if (pinnedSigningKey.isNotBlank()) {
+            // The pin is either the full ML-DSA public key, or "sha256:<base64url>" of it (short enough for a QR code).
+            val signerKey = if (pinnedSigningKey.startsWith("sha256:")) {
+                val pub = unb64(doc.sigPub)
+                val fp = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(pub))
+                require(java.security.MessageDigest.isEqual(fp.toByteArray(), pinnedSigningKey.removePrefix("sha256:").toByteArray())) { "signing key does not match the pin" }
+                pub
+            } else {
+                unb64(pinnedSigningKey)
+            }
             val signer = MLDSASigner()
-            signer.init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, unb64(pinnedSigningKey)))
+            signer.init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, signerKey))
             val msg = canonical(doc)
             signer.update(msg, 0, msg.size)
             require(signer.verifySignature(unb64(doc.sig))) { "bad signature over ${String(msg)}" }
@@ -73,6 +83,7 @@ object PqEnvelope {
             put("kid", JsonPrimitive(doc.kid))
             put("mlkem768", JsonPrimitive(doc.mlkem768))
             put("sig_alg", JsonPrimitive(doc.sigAlg))
+            if (doc.sigPub.isNotEmpty()) put("sig_pub", JsonPrimitive(doc.sigPub))
             put("suite", JsonPrimitive(doc.suite))
             put("x25519", JsonPrimitive(doc.x25519))
         }

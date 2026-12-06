@@ -136,6 +136,8 @@ data class PqKeysDto(
     val x25519: String,
     val mlkem768: String,
     @SerialName("sig_alg") val sigAlg: String,
+    /** The ML-DSA-65 public key itself; trusted only if its SHA-256 matches the pinned fingerprint. */
+    @SerialName("sig_pub") val sigPub: String = "",
     @SerialName("issued_at") val issuedAt: Long,
     val sig: String,
 )

@@ -7,14 +7,17 @@ Point the app at http://<host>:8080/v1/ (docs/API_SETUP.md). Everything runs in 
 
 from __future__ import annotations
 
+import html
 import json
 import logging
+import re
 import sys
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from .agent.engine import SessionRegistry
 from .config import Settings, get_settings
@@ -83,6 +86,27 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         if settings.env == "dev":
             body |= await app.state.services.store.stats()
         return body
+
+    @app.get("/connect", include_in_schema=False)
+    async def connect_page(request: Request):
+        """Phone-friendly page that links the BoloSahayak app to this server (run_server.py shows it as a QR code)."""
+        if not settings.connect_page:
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+        scheme = request.headers.get("x-forwarded-proto") or request.url.scheme
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", host) or scheme not in ("http", "https"):
+            return JSONResponse({"detail": "Bad host"}, status_code=400)
+        base = f"{scheme}://{host}"
+        pin = app.state.services.pq.fingerprint()
+        query = urlencode({"url": base, "pin": pin})
+        fallback = settings.app_download_url or base + "/connect"
+        intent = f"intent://server?{query}#Intent;scheme=bolosahayak;package=com.bolosahayak.app;S.browser_fallback_url={quote(fallback, safe='')};end"
+        page = (STATIC / "connect.html").read_text(encoding="utf-8")
+        for k, v in {"{{BASE}}": base, "{{INTENT}}": intent, "{{DEEPLINK}}": f"bolosahayak://server?{query}",
+                     "{{DOWNLOAD}}": settings.app_download_url, "{{PIN}}": pin,
+                     "{{LIVE}}": "on" if settings.gemini_api_key else "off"}.items():
+            page = page.replace(k, html.escape(v, quote=True))
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
     @app.get("/delete-account", include_in_schema=False)
     async def delete_account_page():

@@ -15,8 +15,8 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) LaunchRequests.handle(intent)
-        addOnNewIntentListener { LaunchRequests.handle(it) }
+        if (savedInstanceState == null && !com.bolosahayak.app.core.ServerConfig.handle(this, intent)) LaunchRequests.handle(intent)
+        addOnNewIntentListener { if (!com.bolosahayak.app.core.ServerConfig.handle(this, it)) LaunchRequests.handle(it) }
         setContent {
             BoloSahayakTheme {
                 AppNavHost()

@@ -29,6 +29,14 @@ class PqEnvelopeTest {
         assertNotNull(PqEnvelope.verifyOrThrow(doc, pinned))
     }
 
+    @Test fun shortFingerprintPinWorks() {
+        val fp = vec["fingerprint"]!!.jsonPrimitive.content
+        assertNotNull(PqEnvelope.verifyOrThrow(doc, fp))
+        // Someone else's signing key with a valid signature of its own is still rejected by the pin.
+        assertNull(PqEnvelope.verify(doc.copy(sigPub = pinned.reversed()), fp))
+        assertNull(PqEnvelope.verify(doc, "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+    }
+
     @Test fun swappedKeyIsRejected() {
         assertNull(PqEnvelope.verify(doc.copy(kid = "attacker"), pinned))
         assertNull(PqEnvelope.verify(doc.copy(sig = doc.sig.reversed()), pinned))

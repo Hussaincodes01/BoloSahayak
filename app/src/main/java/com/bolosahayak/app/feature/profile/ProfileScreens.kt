@@ -517,6 +517,16 @@ fun PrivacyScreen(onBack: () -> Unit) {
                 type = ButtonType.Secondary, icon = BsIcon.Link, modifier = Modifier.fillMaxWidth(),
                 onClick = { Intents.openUrl(context, if (tab == 0) BuildConfig.PRIVACY_URL else BuildConfig.TERMS_URL) },
             )
+            com.bolosahayak.app.di.ServiceLocator.server?.let { server ->
+                Text(
+                    "Connected to your server ${server.host} · Use demo mode",
+                    style = BsType.Caption, color = BsColors.TextMuted, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().pressable {
+                        com.bolosahayak.app.core.ServerConfig.clear(context)
+                        (context as? android.app.Activity)?.let { com.bolosahayak.app.core.ServerConfig.restart(it) }
+                    }.padding(4.dp),
+                )
+            }
             if (tab == 0) {
                 Text(
                     "Grievance officer: ${BuildConfig.GRIEVANCE_EMAIL}",

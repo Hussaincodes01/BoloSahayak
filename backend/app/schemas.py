@@ -126,6 +126,7 @@ class PQPublicKeys(BaseModel):
     x25519: str
     mlkem768: str
     sig_alg: str
+    sig_pub: str = ""
     issued_at: int
     sig: str
 

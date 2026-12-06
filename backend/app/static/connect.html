@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect BoloSahayak</title>
+<style>
+  :root { --brand:#F26B3A; --ink:#1F1A17; --muted:#756B66; --line:#F0E3DB; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink);
+         background: linear-gradient(#FDDCCB, #FFF6F1 40%, #fff); min-height:100vh; }
+  main { max-width: 480px; margin: 0 auto; padding: 36px 20px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  p { color: var(--muted); line-height: 1.5; }
+  .card { background:#fff; border-radius:20px; padding:18px; margin:16px 0; box-shadow:0 4px 16px rgba(150,90,60,.08); }
+  .step { font-size:12px; font-weight:700; color:var(--brand); letter-spacing:.06em; }
+  a.btn { display:block; text-align:center; margin-top:12px; padding:14px; border-radius:999px; background:var(--brand);
+          color:#fff; font-weight:600; text-decoration:none; }
+  a.btn.alt { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  code { font-size:12px; word-break:break-all; color:var(--muted); }
+  .ok { color:#2E9E5B; font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Connect BoloSahayak</h1>
+  <p>This server is running on your own computer. <span class="ok">● online</span> · natural voice: {{LIVE}}</p>
+
+  <div class="card" id="dl">
+    <div class="step">STEP 1 · IF YOU DON'T HAVE THE APP YET</div>
+    <p>Install the test build of BoloSahayak (Android 8 or newer). Your phone may ask you to allow installs from this browser.</p>
+    <a class="btn alt" href="{{DOWNLOAD}}">Download the app</a>
+  </div>
+
+  <div class="card">
+    <div class="step">STEP 2</div>
+    <p>Open the app connected to this server. It will ask you to confirm the address.</p>
+    <a class="btn" href="{{INTENT}}">Open in BoloSahayak</a>
+    <a class="btn alt" href="{{DEEPLINK}}">Didn't open? Try this link</a>
+  </div>
+
+  <p>Server: <code>{{BASE}}</code><br>Key fingerprint: <code>{{PIN}}</code></p>
+  <p style="font-size:13px">To go back to demo mode: app › Profile › Privacy &amp; terms › Use demo mode.</p>
+</main>
+<script>if (!"{{DOWNLOAD}}") document.getElementById("dl").style.display = "none";</script>
+</body>
+</html>

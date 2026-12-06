@@ -211,13 +211,16 @@ async def _connect(settings, conv: Conversation, handle: str | None):
     from google.genai import types
 
     client = genai.Client(api_key=settings.gemini_api_key, http_options={"api_version": "v1alpha"})
+    extra = {}
+    if "native-audio" in settings.gemini_live_model:
+        extra["enable_affective_dialog"] = True   # tone that follows the user's emotion (2.5 native-audio models)
     config = types.LiveConnectConfig(
+        **extra,
         response_modalities=["AUDIO"],
         system_instruction=PROMPT + f"\nThe app's language setting is {'English' if conv.lang == 'en' else 'Hindi'}.",
         speech_config={"voice_config": {"prebuilt_voice_config": {"voice_name": settings.gemini_voice}}},
         input_audio_transcription={},
         output_audio_transcription={},
-        enable_affective_dialog=True,
         tools=TOOLS,
         session_resumption={"handle": handle} if handle else {},
     )

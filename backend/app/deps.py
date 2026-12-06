@@ -55,6 +55,10 @@ def build_services(settings: Settings | None = None, store: Store | None = None)
             from .store.firestore import FirestoreStore
 
             store = FirestoreStore(settings.gcp_project, settings.firestore_database)
+        elif settings.store == "sqlite":
+            from .store.sqlite import SqliteStore
+
+            store = SqliteStore(settings.sqlite_path)
         else:
             from .store.memory import MemoryStore
 

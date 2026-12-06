@@ -3,7 +3,22 @@
 FastAPI backend for the BoloSahayak app: REST under `/v1`, the conversation socket at `/v1/voice`,
 and the account-deletion page at `/delete-account`. The design is in `../docs/SYSTEM_DESIGN.md`.
 
-## Run it on your laptop (no keys needed)
+## Run it on your own PC and use it from your phone (one file)
+
+- **Windows:** double-click `START_SERVER.bat` in the project folder.
+- **Mac/Linux:** run `./start_server.sh`.
+
+You need Python 3.10+ (python.org). On first run it installs everything, makes your keys
+(`backend/.env.local`, keep it private), asks for your **Gemini API key** (free at https://aistudio.google.com/apikey),
+starts the server with a local database (`backend/data/`), opens a free Cloudflare tunnel and prints a **QR code**.
+Scan it with your phone, install the app from that page if needed, tap **Open in BoloSahayak → Connect**.
+
+- No SMS service is needed: use *Continue as guest*, or log in with the code printed in the server window.
+- The tunnel address changes every time you start the server; scan the new QR code.
+- `--gemini-key KEY` adds or replaces the key; `--no-tunnel` keeps it on this computer (emulator: `http://10.0.2.2:8080`).
+- Back to demo mode on the phone: Profile › Privacy & terms › *Use demo mode*.
+
+## Run it on your laptop for development (no keys needed)
 
 ```bash
 cd backend

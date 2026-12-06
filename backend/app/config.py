@@ -16,7 +16,11 @@ class Settings(BaseSettings):
     version: str = "2026-12-06"
 
     # Storage: "memory" for local runs and tests, "firestore" on Google Cloud.
-    store: Literal["memory", "firestore"] = "memory"
+    store: Literal["memory", "sqlite", "firestore"] = "memory"
+    sqlite_path: str = "data/bolosahayak.db"   # BS_STORE=sqlite: one file on your own PC
+    # A page at /connect that links the phone app to this server (used when you run the server yourself).
+    connect_page: bool = False
+    app_download_url: str = ""
     gcp_project: str | None = None
     firestore_database: str = "(default)"
 

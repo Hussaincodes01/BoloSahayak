@@ -20,3 +20,10 @@ __pycache__/
 # Built APKs are attached to releases, not committed
 /dist/
 .pytest_cache/
+
+# Own-PC server: keys, database, tools
+/backend/.venv/
+/backend/.env.local
+/backend/data/
+/backend/tools/
+/backend/connect-qr.png

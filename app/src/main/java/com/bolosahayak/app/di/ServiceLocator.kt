@@ -64,8 +64,18 @@ object ServiceLocator {
         profile.profile.collect { profileCache.save(it) }
     }
 
-    fun init(context: Context, useFake: Boolean = BuildConfig.USE_FAKE_BACKEND) {
+    /** The server chosen at run time (connect link), or null for the build's default. */
+    var server: com.bolosahayak.app.core.ServerConfig.Server? = null
+        private set
+
+    fun init(
+        context: Context,
+        useFake: Boolean = BuildConfig.USE_FAKE_BACKEND && com.bolosahayak.app.core.ServerConfig.load(context) == null,
+    ) {
         appContext = context.applicationContext
+        server = if (useFake) null else com.bolosahayak.app.core.ServerConfig.load(appContext)
+        val baseUrl = server?.apiBase ?: BuildConfig.API_BASE_URL
+        val pqPin = server?.pin ?: BuildConfig.PQ_SIGNING_KEY
         profileCache = com.bolosahayak.app.data.local.ProfileCache(appContext)
         settings = SettingsStore(appContext)
         connectivity = ConnectivityObserver(appContext)
@@ -88,14 +98,14 @@ object ServiceLocator {
         } else {
             val tokens = TokenHolder().apply { installIdLoader = { settings.installId() } }
             val client = Network.client(tokens)
-            val api = Network.api(client)
+            val api = Network.api(client, baseUrl)
             val profiles = RemoteProfileRepository(api, tokens)
-            val caseRepo = LocalCasesRepository(appContext, sync = RemoteCaseSync(api, settings, com.bolosahayak.app.data.remote.PqKeyStore(api)))
+            val caseRepo = LocalCasesRepository(appContext, sync = RemoteCaseSync(api, settings, com.bolosahayak.app.data.remote.PqKeyStore(api, pqPin)))
             profile = profiles
             cases = caseRepo
             auth = RemoteAuthRepository(api, tokens, settings, profiles, caseRepo)
             helplines = RemoteHelplineRepository(api, settings)
-            val proxy = ProxyAssistantRepository(client)
+            val proxy = ProxyAssistantRepository(client, baseUrl)
             assistant = proxy
             feedback = RemoteFeedbackRepository(api)
             appScope.launch {

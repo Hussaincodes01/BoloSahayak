@@ -78,10 +78,14 @@ class PQKeys:
     def published(self) -> dict:
         if self._published is None:
             body = {"kid": self.kid, "suite": SUITE, "x25519": b64(self.x_pub), "mlkem768": b64(self.kem_pub),
-                    "sig_alg": "ML-DSA-65", "issued_at": int(time.time())}
+                    "sig_alg": "ML-DSA-65", "sig_pub": b64(self.sig_pub), "issued_at": int(time.time())}
             body["sig"] = b64(self.sig.sign(canonical(body)))
             self._published = body
         return self._published
+
+    def fingerprint(self) -> str:
+        """Short pin for the signing key: "sha256:" + base64url(SHA-256(ML-DSA public key)). Fits in a link or QR code."""
+        return "sha256:" + base64.urlsafe_b64encode(hashlib.sha256(self.sig_pub).digest()).decode().rstrip("=")
 
     def sign(self, data: bytes) -> bytes:
         return self.sig.sign(data)

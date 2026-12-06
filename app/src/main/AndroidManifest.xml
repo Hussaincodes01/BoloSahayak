@@ -65,6 +65,13 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
+                    <!-- Connect link from the /connect page or the run_server.py QR code. Always confirmed by the user. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bolosahayak" android:host="server" />
+            </intent-filter>
         </activity>
 
         <service
