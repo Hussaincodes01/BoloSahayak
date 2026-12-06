@@ -109,7 +109,7 @@ private fun CanvasBubble(modifier: Modifier, time: Float, speak: Float, listen: 
         val c = center
         val base = this.size.minDimension * 0.39f
         val energy = max(speak, listen * 0.7f)
-        val wob = base * (0.035f + 0.09f * energy)
+        val wob = base * (0.02f + 0.06f * energy)
         val path = Path()
         val steps = 96
         for (i in 0..steps) {
@@ -170,11 +170,14 @@ half4 main(float2 frag) {
     float r = length(uv);
     float ang = atan(uv.y, uv.x);
     float energy = clamp(max(speak, listen * 0.7), 0.0, 1.0);
-    float wob = 0.035 + 0.09 * energy;
-    float edgeR = 0.78 + wob * (sin(ang * 3.0 + time * 1.7) * 0.6 + sin(ang * 5.0 - time * 2.3) * 0.3 + (fbm(float2(ang * 1.5, time * 0.6)) - 0.5));
+    float wob = 0.02 + 0.06 * energy;
+    // Noise is sampled on a circle (cos, sin) so the outline has no seam where the angle wraps around.
+    float2 ring = float2(cos(ang), sin(ang)) * 1.3 + float2(time * 0.35, -time * 0.25);
+    float edgeR = 0.76 + wob * (sin(ang * 3.0 + time * 1.7) * 0.6 + sin(ang * 5.0 - time * 2.3) * 0.3 + (fbm(ring) - 0.5) * 1.2);
     float d = r - edgeR;
     float inside = 1.0 - smoothstep(-0.012, 0.012, d);
-    float glow = exp(-max(d, 0.0) * 9.0) * (0.22 + 0.45 * energy) * (1.0 - inside);
+    // The glow fades to nothing before the edge of the view, so no square shows around the bubble.
+    float glow = exp(-max(d, 0.0) * 9.0) * (0.22 + 0.45 * energy) * (1.0 - inside) * (1.0 - smoothstep(0.86, 0.99, r));
 
     float2 p = uv / edgeR;
     float rr = min(length(p), 1.0);
