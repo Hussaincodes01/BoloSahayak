@@ -216,8 +216,17 @@ def live_family(model: str) -> str:
     return "3.8+"
 
 
-def live_config(settings, lang: str, handle: str | None = None) -> dict:
-    family = live_family(settings.gemini_live_model)
+def live_model_for(settings, conv) -> str:
+    """Hard conversations handed over from the text chat go to the complex-turn voice model
+    (Gemini 3.1 Flash Live by default); a user who chose live voice uses the normal one."""
+    complex_model = getattr(settings, "gemini_live_model_complex", None)
+    if getattr(conv, "escalated", False) and complex_model:
+        return complex_model
+    return settings.gemini_live_model
+
+
+def live_config(settings, lang: str, handle: str | None = None, model: str | None = None) -> dict:
+    family = live_family(model or settings.gemini_live_model)
     tools = TOOLS
     if family == "3.8+":
         # Newer models call tools without waiting by default; ours must wait (the engine decides what is stored).
@@ -246,7 +255,10 @@ async def _connect(settings, conv: Conversation, handle: str | None):
     from google import genai
 
     client = genai.Client(api_key=settings.gemini_api_key)
-    return client.aio.live.connect(model=settings.gemini_live_model, config=live_config(settings, conv.lang, handle))
+    model = live_model_for(settings, conv)
+    if model != settings.gemini_live_model:
+        handle = None  # a resumption handle only works with the model that issued it
+    return client.aio.live.connect(model=model, config=live_config(settings, conv.lang, handle, model))
 
 
 @router.websocket("/live")
@@ -290,6 +302,12 @@ async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sessi
     if conv.started:
         for e in conv.snapshot():
             await ws.send_json(e)
+    if getattr(conv, "escalated", False) and not getattr(conv, "handed_over", False):
+        conv.handed_over = True
+        try:
+            await send_text(model, conv.handover_note())
+        except Exception as e:  # noqa: BLE001 — the model can still ask; never drop the call over the note
+            log.info("handover note not sent: %s", type(e).__name__)
 
     try:
         if True:

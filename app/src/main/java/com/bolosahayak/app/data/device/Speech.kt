@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
@@ -186,17 +187,31 @@ class Speaker(context: Context) {
             return
         }
         val myTurn = ++turn
+        val chunks = SpeechChunks.split(text)
+        if (chunks.isEmpty()) {
+            _busy.value = false
+            return
+        }
         cloudJob = scope.launch {
-            val played = runCatching {
-                val (pcm, sampleRate) = cloud.fetch(text, languageTag, male)
-                if (turn == myTurn) playCloud(pcm, sampleRate, rate)
-            }.isSuccess
-            // No network, server busy, quota used up: say it with the phone's voice instead of staying silent.
-            if (!played && isActive && turn == myTurn) withContext(Dispatchers.Main) { speakOnPhone(text, languageTag, rate, male, natural) }
+            // Sentence by sentence: sentence one plays while the next is made, so Sahayak starts talking sooner.
+            val parts = chunks.map { c -> async(start = kotlinx.coroutines.CoroutineStart.LAZY) { runCatching { cloud.fetch(c, languageTag, male) }.getOrNull() } }
+            parts.take(2).forEach { it.start() }
+            for ((i, part) in parts.withIndex()) {
+                parts.getOrNull(i + 1)?.start()
+                val audio = part.await()
+                if (!isActive || turn != myTurn) return@launch
+                if (audio == null) {
+                    // No network, server busy, quota used up: say the rest with the phone's voice instead of staying silent.
+                    parts.forEach { it.cancel() }
+                    withContext(Dispatchers.Main) { speakOnPhone(chunks.drop(i).joinToString(" "), languageTag, rate, male, natural) }
+                    return@launch
+                }
+                playCloud(audio.first, audio.second, rate, last = i == parts.lastIndex, myTurn = myTurn)
+            }
         }
     }
 
-    private suspend fun playCloud(pcm: ByteArray, sampleRate: Int, rate: Float) {
+    private suspend fun playCloud(pcm: ByteArray, sampleRate: Int, rate: Float, last: Boolean, myTurn: Int) {
         val player = com.bolosahayak.app.data.remote.PcmPlayer(sampleRate) { _level.value = it }
         cloudPlayer = player
         try {
@@ -210,14 +225,17 @@ class Speaker(context: Context) {
                 i = end
             }
             val seconds = pcm.size / 2.0 / sampleRate / rate
-            kotlinx.coroutines.delay((seconds * 1000).toLong() + 300)
+            kotlinx.coroutines.delay((seconds * 1000).toLong() + if (last) 300 else 120)  // a natural breath between sentences
             while (player.pending) kotlinx.coroutines.delay(50)
         } finally {
             player.release()
             if (cloudPlayer === player) cloudPlayer = null
-            _level.value = 0f
-            _speaking.value = false
-            _busy.value = false
+            // Between sentences the bubble keeps "speaking"; the mic opens only after the last one.
+            if (last && turn == myTurn) {   // stop() already reset these for a reply that was cut off
+                _level.value = 0f
+                _speaking.value = false
+                _busy.value = false
+            }
         }
     }
 

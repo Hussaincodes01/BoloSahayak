@@ -48,9 +48,12 @@ class LiveAssistantSession(
     topic: Topic,
     private val language: Language,
     private val opening: String?,
-    private val fallback: () -> AssistantSession,
+    private val sessionId: String = java.util.UUID.randomUUID().toString(),
+    seed: SessionState? = null,
+    /** The standard chat that takes over (same session id, chat so far) when live voice can't start. */
+    private val fallback: (sessionId: String, seed: SessionState) -> AssistantSession,
 ) : AssistantSession {
-    private val _state = MutableStateFlow(SessionState(topic = topic, language = language, connected = false))
+    private val _state = MutableStateFlow(seed?.copy(connected = false, escalate = false) ?: SessionState(topic = topic, language = language, connected = false))
     override val state: StateFlow<SessionState> = _state.asStateFlow()
     private val _voice = MutableStateFlow(0f)
     override val voiceLevel: StateFlow<Float> = _voice.asStateFlow()
@@ -60,7 +63,6 @@ class LiveAssistantSession(
     override val micOn: StateFlow<Boolean> = _mic.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val sessionId = java.util.UUID.randomUUID().toString()
     private val player = PcmPlayer(onLevel = { _voice.value = it })
     private var recorder: MicStreamer? = null
     @Volatile private var socket: WebSocket? = null
@@ -110,7 +112,7 @@ class LiveAssistantSession(
     private fun switchToStandardVoice() {
         if (closed || delegate != null) return
         stopMic()
-        val d = fallback()
+        val d = fallback(sessionId, _state.value)
         delegate = d
         _natural.value = false
         scope.launch { d.state.collect { s -> _state.value = s } }

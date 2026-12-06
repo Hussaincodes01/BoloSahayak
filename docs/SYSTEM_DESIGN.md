@@ -128,6 +128,32 @@ the microphone level. Android 8–12 get a Canvas version with the same motion.
 ### Guardrails and post-quantum crypto
 See `SECURITY_REVIEW.md` for the full list and test evidence.
 
+### Cost and latency: the cheapest path that works
+
+Every turn takes the cheapest step that can answer it, and only hard conversations reach the live voice model.
+
+```
+user turn ─▶ guard ─▶ rules (free, ~1 ms) ──answered──▶ reply
+                         │ missed what this turn is about
+                         ▼
+                 answer cache (memory, 30 min; routing by sentence shape) ──hit──▶ reply
+                         │ miss
+                         ▼
+                 small model: Flash-Lite, minimal thinking, ≤200 tokens, 3 s timeout ──▶ reply
+                         │ conversation is hard (confused, upset, stuck twice, several problems)
+                         ▼
+                 `escalate` ─▶ app reconnects to /v1/live with the same session id
+                              ─▶ Gemini 3.1 Flash Live (BS_GEMINI_LIVE_MODEL_COMPLEX) + handover note
+```
+
+* **Voice:** the app asks for audio one sentence at a time (`SpeechChunks.kt` and `voice_tts.sentences` split
+  the same way) and plays sentence one while the next is made. Fixed sentences (questions, greetings) are made
+  once at start-up and kept on disk (`data/tts-cache`); anything that could hold user data stays in memory only.
+* **Live mode** (`BS_LIVE_MODE`): `escalate` (default), `always` (live voice from the start), `off`.
+* **Counters:** `GET /v1/stats` (dev only) shows rules-only turns, cache hits, model calls and escalations.
+* **Prompt order:** the fixed system instruction comes first, so Gemini's automatic (implicit) prompt cache
+  can apply when a prompt is long enough.
+
 ## 7. What changed in the app (bugs fixed)
 
 See the list in the README's "Backend and fixes" section; every fix has a test in `backend/tests` or `app/src/test`.

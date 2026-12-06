@@ -190,9 +190,18 @@ class ProxyAssistantRepository(
     /** Set from `GET /v1/config` (`live_voice`): the server can speak with Gemini's natural native-audio voice. */
     @Volatile var liveVoice: Boolean = false
 
-    override fun open(topic: Topic, language: Language, opening: String?): AssistantSession =
-        if (liveVoice) LiveAssistantSession(client, baseUrl, topic, language, opening) { ProxyAssistantSession(client, baseUrl, topic, language, null) }
-        else ProxyAssistantSession(client, baseUrl, topic, language, opening)
+    /** Set from `GET /v1/config` (`live_mode`). "escalate" keeps costs low: live voice only when it's needed. */
+    @Volatile var liveMode: String = "always"
+
+    override fun open(topic: Topic, language: Language, opening: String?): AssistantSession = when {
+        liveVoice && liveMode == "always" ->
+            LiveAssistantSession(client, baseUrl, topic, language, opening) { id, seed ->
+                // Live voice never started: the standard chat takes over, with what the user already said.
+                ProxyAssistantSession(client, baseUrl, topic, language, if (seed.items.isEmpty()) opening else null, id, seed)
+            }
+        liveVoice && liveMode == "escalate" -> LadderSession(client, baseUrl, topic, language, opening)
+        else -> ProxyAssistantSession(client, baseUrl, topic, language, opening)
+    }
 
     // Routing and the secret guard also run on-device so a secret never leaves the phone.
     override fun classify(utterance: String): Topic = RuleNlu.route(utterance)
@@ -200,19 +209,21 @@ class ProxyAssistantRepository(
     override fun containsSecret(utterance: String): Boolean = RuleNlu.containsSecret(utterance)
 }
 
-private class ProxyAssistantSession(
+internal class ProxyAssistantSession(
     private val client: OkHttpClient,
     private val baseUrl: String,
     private val topic: Topic,
     private val language: Language,
     private val opening: String?,
+    /** Same id on every reconnect, so the server resumes the conversation instead of starting over. */
+    private val sessionId: String = java.util.UUID.randomUUID().toString(),
+    /** The chat so far, when this session continues one (after live voice could not start). */
+    seed: SessionState? = null,
 ) : AssistantSession {
-    private val _state = MutableStateFlow(SessionState(topic = topic, language = language, connected = false))
+    private val _state = MutableStateFlow(seed?.copy(connected = false) ?: SessionState(topic = topic, language = language, connected = false))
     override val state: StateFlow<SessionState> = _state.asStateFlow()
     private var counter = 0
 
-    /** Same id on every reconnect, so the server resumes the conversation instead of starting over. */
-    private val sessionId = java.util.UUID.randomUUID().toString()
     private val outbox = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val retryScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     @Volatile private var closed = false
@@ -356,6 +367,8 @@ internal fun SessionState.applyEvent(e: SessionEventDto, id: String): SessionSta
             else s.copy(items = s.items + item, agentTyping = false)
         }
         "guard" -> s.copy(items = s.items + ChatItem.Safety(id, "Reply stopped", e.text.orEmpty()))
+        // Cost ladder: the standard chat hands a hard conversation to live voice (see LadderSession).
+        "escalate" -> s.copy(escalate = true, agentTyping = false)
         else -> s
     }
 }

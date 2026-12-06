@@ -145,6 +145,8 @@ data class SessionState(
     val safetyStop: Boolean = false,
     val complete: Boolean = false,
     val connected: Boolean = true,
+    /** The server asked to continue this conversation by live voice (it got hard for the standard chat). */
+    val escalate: Boolean = false,
 ) {
     val filledCount: Int get() = slots.count { it.status == SlotStatus.Filled }
     val activeSlot: Slot? get() = slots.firstOrNull { it.status == SlotStatus.Active }

@@ -13,6 +13,7 @@ import re
 
 from .. import nlu
 from . import guard
+from .cache import METRICS, TTLCache, key, normalise, shape
 from .topics import TopicDef
 
 log = logging.getLogger("bs.extract")
@@ -106,16 +107,25 @@ class GeminiExtractor:
         self._client = genai.Client(api_key=api_key)
         self._model = model
         self._timeout = timeout_s
+        # Answers repeat a lot ("pata nahi", "kal raat", the same opening line): cache them (in memory, 30 min).
+        self._extract_cache = TTLCache(2000, 1800)
+        self._route_cache = TTLCache(2000, 6 * 3600)
+        # Lowest latency: no long thinking for a tiny JSON task. Dropped automatically if a model rejects it.
+        self._thinking: dict | None = {"thinking_config": {"thinking_budget": 0}} if "2.5" in model else {"thinking_config": {"thinking_level": "minimal"}}
 
     async def _json(self, prompt: str, schema: dict) -> dict:
-        resp = await asyncio.wait_for(
-            self._client.aio.models.generate_content(
-                model=self._model, contents=prompt,
-                config={"system_instruction": SYSTEM, "response_mime_type": "application/json",
-                        "response_schema": schema, "temperature": 0, "max_output_tokens": 300},
-            ),
-            timeout=self._timeout,
-        )
+        config = {"system_instruction": SYSTEM, "response_mime_type": "application/json",
+                  "response_schema": schema, "temperature": 0, "max_output_tokens": 200}
+        try:
+            resp = await asyncio.wait_for(self._client.aio.models.generate_content(
+                model=self._model, contents=prompt, config=config | (self._thinking or {})), timeout=self._timeout)
+        except Exception as e:  # noqa: BLE001
+            if self._thinking and "thinking" in str(e).lower():
+                self._thinking = None  # this model doesn't take the setting: never send it again
+                resp = await asyncio.wait_for(self._client.aio.models.generate_content(
+                    model=self._model, contents=prompt, config=config), timeout=self._timeout)
+            else:
+                raise
         data = json.loads(resp.text or "{}")
         return data if isinstance(data, dict) else {}
 
@@ -123,13 +133,19 @@ class GeminiExtractor:
         if not wanted:
             return {}
         labels = {s.key: s.label for s in topic.slots if s.key in wanted}
+        ck = key("x", topic.id, ",".join(sorted(labels)), normalise(text))
+        if (hit := self._extract_cache.get(ck)) is not None:
+            METRICS.inc("extract_cache")
+            return dict(hit)
         schema = {"type": "object", "properties": {k: {"type": "string"} for k in labels}}
         prompt = (f"Topic: {topic.title}. Fields: {json.dumps(labels)}. Leave a field out when it is not stated.\n"
                   + guard.wrap_untrusted(nlu.scrub(text)))
         try:
             data = await self._json(prompt, schema)
+            METRICS.inc("extract_model")
         except Exception as e:  # noqa: BLE001 — the rules already ran; never fail a turn because of the model
             log.info("gemini extract skipped: %s", type(e).__name__)
+            METRICS.inc("extract_model_failed")
             return {}
         out = {}
         for k, v in data.items():
@@ -137,6 +153,7 @@ class GeminiExtractor:
                 continue
             if (clean := validate(k, v)) and grounded(k, clean, text):
                 out[k] = guard.clean_value(k, clean)
+        self._extract_cache.put(ck, dict(out))
         return out
 
     async def classify(self, text: str) -> str:
@@ -146,7 +163,14 @@ class GeminiExtractor:
         prompt = ("Which service fits this message? Fraud = money lost online or a scam; Crop = crop damage or crop "
                   "insurance; Rail = a problem on an Indian train; Emergency = danger to life now; Women = harassment "
                   "or violence against a woman; General = none of these.\n" + guard.wrap_untrusted(nlu.scrub(text)))
+        ck = key("r", shape(text))
+        if (hit := self._route_cache.get(ck)) is not None:
+            METRICS.inc("route_cache")
+            return hit
         try:
-            return str((await self._json(prompt, schema)).get("service", "General"))
+            picked = str((await self._json(prompt, schema)).get("service", "General"))
+            METRICS.inc("route_model")
         except Exception:  # noqa: BLE001
             return "General"
+        self._route_cache.put(ck, picked)
+        return picked

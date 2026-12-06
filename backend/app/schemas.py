@@ -107,6 +107,9 @@ class AgentConfig(BaseModel):
     live_voice: bool = False
     # True when the server can speak replies with Gemini text-to-speech (POST /v1/tts).
     tts_voice: bool = False
+    # "escalate": standard chat, switch to live voice (/v1/live) when the server sends an `escalate` event.
+    # "always": live voice from the start. "off": never.
+    live_mode: str = "off"
     helplines: list[Helpline]
     links: dict[str, str]
     agents: list[AgentPack]

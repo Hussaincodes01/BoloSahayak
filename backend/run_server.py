@@ -47,7 +47,10 @@ GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey"
 LIVE_MODELS = ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview",
                "gemini-2.5-flash-native-audio-preview-09-2025"]
 TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
-TEXT_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"]
+# Small, fast, cheap first: the agent only asks the model for tiny JSON answers when its rules miss.
+TEXT_MODELS = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash"]
+# Hard conversations (confused, upset, stuck) are handed to this live voice model.
+COMPLEX_LIVE_MODELS = ["gemini-3.1-flash-live-preview"]
 
 
 def say(msg: str = "", color: str = "") -> None:
@@ -207,9 +210,9 @@ def check_gemini(env: dict[str, str]) -> bool:
         return False
 
     text = None
-    for m in [m for m in TEXT_MODELS if m in names or m == "gemini-flash-latest"]:
+    for m in [m for m in TEXT_MODELS if m in names or m.endswith("-latest")]:
         try:
-            client.models.generate_content(model=m, contents="Reply with OK")
+            client.models.generate_content(model=m, contents="Reply with OK", config={"max_output_tokens": 5})
             text = m
             break
         except Exception as e:  # noqa: BLE001
@@ -234,6 +237,22 @@ def check_gemini(env: dict[str, str]) -> bool:
     else:
         env.pop("BS_GEMINI_LIVE_MODEL", None)
 
+    # Voice model for hard conversations only (most turns never reach it).
+    complex_live = None
+    if live:
+        for m in COMPLEX_LIVE_MODELS:
+            if m == live:
+                complex_live = m
+                break
+            if m in names or m in live_capable:
+                say(f"  trying the hard-conversation voice with {m}…")
+                problem = try_live(key, m)
+                if problem is None:
+                    complex_live = m
+                    break
+                say(f"    ✗ {problem} (using {live} for hard conversations instead)", "y")
+        env["BS_GEMINI_LIVE_MODEL_COMPLEX"] = complex_live or live
+
     # Natural speaking voice for the normal chat (replaces the phone's built-in voice).
     tts = None
     for m in [m for m in TTS_MODELS if m in names] or TTS_MODELS[:1]:
@@ -249,6 +268,9 @@ def check_gemini(env: dict[str, str]) -> bool:
         env.pop("BS_GEMINI_TTS_MODEL", None)
     say(f"  Speaking voice: {tts or 'off (phone voice)'}", "g" if tts else "y")
     say(f"  Gemini · understanding: {text or 'off'} · natural voice: {live or 'off (phone voice)'}", "g" if live else "y")
+    if live:
+        say(f"  Cost saver: rules and cached answers first, {text or 'no model'} when needed, "
+            f"{env['BS_GEMINI_LIVE_MODEL_COMPLEX']} only for hard conversations.", "g")
     if not live and candidates:
         say("  Natural voice needs a Live model your key can use. Check https://aistudio.google.com/live with the same", "y")
         say("  Google account; if it works there but not here, send me the lines above.", "y")
@@ -272,6 +294,7 @@ def start_server(env: dict[str, str], port: int, gemini_ok: bool) -> subprocess.
         "BS_SMS_PROVIDER": "console",
         "BS_STORE": "sqlite",
         "BS_SQLITE_PATH": str(HERE / "data" / "bolosahayak.db"),
+        "BS_TTS_CACHE_DIR": str(HERE / "data" / "tts-cache"),   # fixed phrases' audio, made once, reused forever
         "BS_CONNECT_PAGE": "true",
         "BS_APP_DOWNLOAD_URL": APP_DOWNLOAD_URL,
         "BS_REQUIRE_SEALED_CASES": "true",   # cases must arrive post-quantum sealed
@@ -429,6 +452,7 @@ def main() -> None:
     server = start_server(env, args.port, gemini_ok)
     live = gemini_ok and bool(env.get("BS_GEMINI_LIVE_MODEL"))
     tunnel = None
+    say(f"AI savings counter (cache hits, model calls): http://127.0.0.1:{args.port}/v1/stats")
     if args.no_tunnel:
         say()
         say(f"Server running at http://127.0.0.1:{args.port}  (this computer only)", "g")

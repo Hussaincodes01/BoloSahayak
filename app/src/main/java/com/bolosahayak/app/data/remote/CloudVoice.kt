@@ -6,10 +6,17 @@ package com.bolosahayak.app.data.remote
  * `tts_voice: true`; any failure falls back to the phone's own voice.
  */
 class CloudVoice(private val api: ApiService) {
+    /** The last sentences heard, kept in memory only: repeated questions play again with no network call. */
+    private val recent = object : LinkedHashMap<String, Pair<ByteArray, Int>>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ByteArray, Int>>?) = size > 40
+    }
+
     /** Fetches the reply as 24 kHz mono 16-bit PCM (the WAV header is removed). */
     suspend fun fetch(text: String, languageTag: String, male: Boolean): Pair<ByteArray, Int> {
+        val key = "$languageTag|$male|$text"
+        synchronized(recent) { recent[key] }?.let { return it }
         val wav = api.tts(TtsRequestDto(text.take(600), languageTag, if (male) "male" else "female")).use { it.bytes() }
-        return pcmFromWav(wav)
+        return pcmFromWav(wav).also { synchronized(recent) { recent[key] = it } }
     }
 
     companion object {

@@ -30,16 +30,25 @@ class Settings(BaseSettings):
 
     # Gemini. Without a key the agent uses the rule extractor only and /live-token returns 503 in prod.
     gemini_api_key: str | None = None
-    gemini_text_model: str = "gemini-flash-latest"
+    # Small fast model for the few turns the rules can't handle (slot extraction, routing). Flash-Lite is the
+    # cheapest and lowest-latency text model; answers are tiny JSON so it does as well as Flash here.
+    gemini_text_model: str = "gemini-flash-lite-latest"
     # Native-audio Live model: natural voice with pauses, fillers and emotional tone ("affective dialog").
     gemini_live_model: str = "gemini-3.8-live"  # run_server.py tests and picks the best one your key can use
     gemini_voice: str = "Aoede"
     # False when no Live model works with this key: the app then uses the phone's own voice.
     live_voice: bool = True
+    # Cost ladder for the standard chat: rules → cache → small text model → live voice model for hard
+    # conversations only (confused, upset, stuck on a detail, several problems at once).
+    # "escalate" (default) | "always" (app uses live voice from the start) | "off".
+    live_mode: str = "escalate"
+    gemini_live_model_complex: str = "gemini-3.1-flash-live-preview"
     # Natural speaking voice for the standard (non-live) chat: Gemini TTS instead of the phone's built-in voice.
     gemini_tts_model: str = "gemini-3.8-flash-tts"
     tts_voice: bool = True
-    llm_timeout_s: float = 4.0
+    tts_cache_dir: str | None = None     # fixed phrases' audio kept here for good (run_server: backend/data/tts-cache)
+    tts_prewarm_max: int = 40            # phrases made per start-up; the rest fill in over later runs or on first use
+    llm_timeout_s: float = 3.0
 
     # Optional Google sign-in: the Android/web OAuth client id the ID token is issued for.
     google_client_id: str | None = None

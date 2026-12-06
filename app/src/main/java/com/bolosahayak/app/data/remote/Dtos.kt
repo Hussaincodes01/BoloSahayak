@@ -63,6 +63,9 @@ data class AgentConfigDto(
     @SerialName("live_voice") val liveVoice: Boolean = false,
     /** The server can speak replies with Gemini text-to-speech (POST /v1/tts). */
     @SerialName("tts_voice") val ttsVoice: Boolean = false,
+    /** "escalate": standard chat that hands hard conversations to live voice; "always": live from the start;
+     *  "off". Servers older than this field always used live voice when they had it. */
+    @SerialName("live_mode") val liveMode: String = "always",
     val helplines: List<HelplineDto> = emptyList(),
     val links: Map<String, String> = emptyMap(),
     val agents: List<AgentPackDto> = emptyList(),

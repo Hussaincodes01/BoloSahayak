@@ -123,6 +123,7 @@ object ServiceLocator {
                 // Natural voice is used only when the server says it can run it.
                 runCatching { api.config(settings.current().language.tag.substringBefore('-')) }.onSuccess {
                     proxy.liveVoice = it.liveVoice
+                    proxy.liveMode = it.liveMode
                     if (it.ttsVoice) cloudVoice = com.bolosahayak.app.data.remote.CloudVoice(api)
                 }
             }

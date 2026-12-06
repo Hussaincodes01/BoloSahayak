@@ -39,10 +39,12 @@ async def voice(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sess
 
     registry = app.state.sessions
     conv = registry.get(session, ident.owner_key) if session and SESSION_RE.match(session) else None
-    resumed = conv is not None
+    resumed = conv is not None and (conv.started or conv.greeted)   # a live attempt that never got going starts fresh
     if conv is None:
         agent = agent if agent in ("Fraud", "Crop", "Rail", "General") else "General"
-        conv = Conversation(agent, lang[:10], app.state.extractor)
+        s = svc.settings
+        conv = Conversation(agent, lang[:10], app.state.extractor,
+                            escalate_ok=bool(s.gemini_api_key and s.live_voice and s.live_mode == "escalate"))
         if session and SESSION_RE.match(session):
             registry.put(session, ident.owner_key, conv)
 

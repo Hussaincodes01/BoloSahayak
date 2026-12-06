@@ -200,7 +200,9 @@ fun ChatScreen(
         if (!speaker.busy.value && !state.agentTyping && speech.state.value is SpeechState.Idle) speech.start(language.tag)
     }
     // Natural voice (Gemini Live) is full duplex: keep the mic open for the whole conversation.
+    // Also where a hard conversation was just handed to live voice: free the mic and the speaker for it.
     LaunchedEffect(live, typingMode) {
+        if (live) { speech.cancel(); speaker.stop() }
         if (live && !typingMode && handsFree && context.hasMic()) session.setMicStreaming(true)
     }
     // 29 Safety stop: drop the audio, buzz, and show the inline notice the session added.

@@ -7,6 +7,7 @@ Point the app at http://<host>:8080/v1/ (docs/API_SETUP.md). Everything runs in 
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -19,6 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from .agent.cache import METRICS
 from .agent.engine import SessionRegistry
 from .config import Settings, get_settings
 from .deps import Services, build_services
@@ -55,7 +57,17 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     if settings.gemini_api_key and settings.tts_voice and settings.gemini_tts_model:
         from .voice_tts import Tts
 
-        app.state.tts = Tts(settings.gemini_api_key, settings.gemini_tts_model)
+        app.state.tts = Tts(settings.gemini_api_key, settings.gemini_tts_model, cache_dir=settings.tts_cache_dir)
+        if settings.tts_cache_dir:
+            from .agent.engine import fixed_phrases
+
+            app.state.tts.allow_disk(fixed_phrases())
+
+            @app.on_event("startup")
+            async def prewarm_voice():
+                # In the background: the server answers at once; fixed phrases are ready a minute later.
+                phrases = fixed_phrases()[: max(0, settings.tts_prewarm_max)]
+                app.state.prewarm = asyncio.create_task(app.state.tts.prewarm(phrases))
     if settings.gemini_api_key:
         from .agent.extract import GeminiExtractor
 
@@ -90,7 +102,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         body = {"service": "BoloSahayak API", "version": settings.version}
         if settings.env == "dev":
             body |= await app.state.services.store.stats()
+            body["ai_cost"] = METRICS.snapshot()
         return body
+
+    @app.get("/v1/stats", include_in_schema=False)
+    async def ai_stats():
+        """How turns were served (rules, cache, small model, voice model). Counts only, no content. Dev only."""
+        if settings.env != "dev":
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        return METRICS.snapshot()
 
     @app.get("/connect", include_in_schema=False)
     async def connect_page(request: Request):

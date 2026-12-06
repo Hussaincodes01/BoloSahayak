@@ -60,6 +60,7 @@ async def config(request: Request, response: Response, lang: str = Query("hi", m
         version=svc.settings.version,
         live_voice=bool(svc.settings.gemini_api_key) and svc.settings.live_voice,
         tts_voice=request.app.state.tts is not None,
+        live_mode=svc.settings.live_mode if (svc.settings.gemini_api_key and svc.settings.live_voice) else "off",
         helplines=[Helpline(number=n, name=hn if hi else en, description=hd if hi else ed, category=c)
                    for n, en, hn, ed, hd, c in HELPLINES],
         links=LINKS,

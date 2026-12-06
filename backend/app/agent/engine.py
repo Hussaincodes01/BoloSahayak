@@ -14,10 +14,12 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from collections import deque
 from typing import Protocol
 
 from .. import nlu
-from . import guard, templates
+from . import complexity, guard, templates
+from .cache import METRICS
 from .extract import free_text, rules
 from .router import route_with_model
 from .topics import HANG_UP, READ_BACK, RETRY, SAFETY, TOPICS, URGENT, WHICH, SlotDef, TopicDef, lang_key
@@ -53,6 +55,8 @@ URGENT_DANGER = {"Emergency": {"hi": "Khatra hai to abhi 112 par call kijiye.", 
                  "Women": {"hi": "Mahila helpline 181. Khatra abhi hai to 112.", "en": "Women helpline 181. In danger right now? 112."}}
 DRAFTS_READY = {"hi": "Maine aapke liye sab taiyaar kar diya hai… har cheez bas ek tap door hai.",
                 "en": "I've prepared everything for you… each one is just a tap away."}
+HANDOVER = {"hi": "Koi baat nahi… main aapse seedha baat karta hoon. Aaram se, apne shabdon mein bataiye.",
+            "en": "That's alright… let's just talk it through. Tell me in your own words."}
 UNKNOWN = "Not known"
 
 
@@ -61,7 +65,8 @@ class Extractor(Protocol):
 
 
 class Conversation:
-    def __init__(self, agent: str, lang: str, extractor: Extractor | None = None, profile: dict | None = None):
+    def __init__(self, agent: str, lang: str, extractor: Extractor | None = None, profile: dict | None = None,
+                 escalate_ok: bool = False):
         self.lang = lang_key(lang)
         self.topic: TopicDef | None = TOPICS.get(agent)
         self.extractor = extractor
@@ -71,12 +76,20 @@ class Conversation:
         self.active: str | None = None
         self.confirming: str | None = None
         self.started = False
+        self.greeted = False
         self.complete = False
         self.asked_which = False
         self.acked = False
         self.turns = 0
         self.flags: list[str] = []
         self.live_handle: str | None = None   # Gemini Live session-resumption handle (natural voice)
+        # Cost ladder: rules → cache → small model → live voice model (only for hard conversations).
+        self.escalate_ok = escalate_ok
+        self.escalated = False
+        self.complexity = 0
+        self.reasons: list[str] = []
+        self.retries: dict[str, int] = {}
+        self.recent: deque[str] = deque(maxlen=3)   # last few user lines, memory only: context for a voice handover
         self.last_seen = time.time()
         self._prefix = secrets.token_hex(2)
         self._n = 0
@@ -100,6 +113,7 @@ class Conversation:
         return next((s for s in self.topic.slots if s.key == key), None) if self.topic else None
 
     def greet(self) -> list[dict]:
+        self.greeted = True
         text = self.topic.greeting[self.lang] if self.topic else GREETING[self.lang]
         return [self._say(text)]
 
@@ -151,8 +165,13 @@ class Conversation:
             return [self._say(SCOPE[self.lang])]
         if check.injection:
             log.info("injection-like text treated as data (turn %s)", self.turns)
+        else:
+            self.recent.append(nlu.scrub(text)[:300])
 
         ev.append(self._ev("typing"))
+        for reason, pts in complexity.turn_signals(text).items():
+            self.complexity += pts
+            self.reasons.append(reason)
 
         # 2. Router: one assistant, every service. Steering text never reaches the model.
         model = None if check.injection else self.extractor
@@ -167,10 +186,15 @@ class Conversation:
             return ev
         if self.topic is None:
             if r.service == "General":
+                if self.asked_which:
+                    self.complexity += 2   # still unclear after asking: a person should talk this through
+                    self.reasons.append("unclear_problem")
+                    if (esc := self._maybe_escalate()):
+                        return ev + esc
                 if not self.asked_which:
                     self.asked_which = True
                     ev.append(self._say(WHICH[self.lang]))
-                    return ev
+                    return ev + self._maybe_escalate()
                 r.service = "Fraud"
             self.topic = TOPICS[r.service]
             ev.append(self._ev("route", id="route", service=self.topic.id))
@@ -203,9 +227,12 @@ class Conversation:
 
         # 4. Model fills what the rules missed (optional, never on steering text).
         pending = [s.key for s in self.topic.slots if s.key not in self.filled and s.key not in found]
-        if model and pending:
+        if model and pending and (self.active in pending or not found):
+            # Only ask the model when the rules missed what this turn is about (saves most calls).
             for k, v in (await model.extract(text, self.topic, pending, self.lang)).items():
                 found.setdefault(k, v)
+        else:
+            METRICS.inc("turn_rules_only")
 
         # 5. The slot being asked accepts free text, "pata nahi", or stays open.
         if self.active and self.active not in found:
@@ -236,10 +263,16 @@ class Conversation:
                 return ev
 
         if self.active and self.active not in self.filled:
+            self.retries[self.active] = self.retries.get(self.active, 0) + 1
+            if self.retries[self.active] == 2:   # missed the same detail twice: a person should talk it through
+                self.complexity += complexity.THRESHOLD
+                self.reasons.append(f"stuck_on_{self.active}")
+            if (esc := self._maybe_escalate()):
+                return ev + esc
             ev.append(self._say(RETRY[self.lang] + self._question(self.active)))
             return ev
         ev += self._ask_next()
-        return ev
+        return ev + (self._maybe_escalate() if not self.complete else [])
 
     def edit_slot(self, key: str, value: str) -> list[dict]:
         """The user corrected a field by tapping it, or the app filled the hand-off slot (photos)."""
@@ -259,6 +292,30 @@ class Conversation:
         return []
 
     # ------------------------------------------------------------------ helpers
+
+    def _maybe_escalate(self) -> list[dict]:
+        """Hand a hard conversation to the live voice model, once. The app reconnects with the same session id,
+        so everything said so far carries over."""
+        if self.escalated or not self.escalate_ok or self.complexity < complexity.THRESHOLD:
+            return []
+        self.escalated = True
+        METRICS.inc("escalated_to_voice_model")
+        log.info("escalating to live voice: %s", ",".join(self.reasons))
+        return [self._say(HANDOVER[self.lang]),
+                self._ev("escalate", id="escalate", mode="voice", reason=",".join(sorted(set(self.reasons))))]
+
+    def handover_note(self) -> str:
+        """What the live voice model needs to carry on after an escalation (no secrets: those turns are never kept)."""
+        if self.topic:
+            done = ", ".join(f"{self._label(k)}={v}" for k, v in self.filled.items()) or "nothing yet"
+            todo = ", ".join(s.label for s in self.topic.slots if s.required and s.key not in self.filled) or "nothing"
+            head = f"Service: {self.topic.title}. Already recorded: {done}. Still needed: {todo}."
+        else:
+            head = "The service is not clear yet."
+        said = guard.wrap_untrusted(" | ".join(self.recent)) if self.recent else ""
+        return (f"[App note] This user was moved from text chat to you because the conversation got hard "
+                f"({', '.join(sorted(set(self.reasons))) or 'unclear'}). {head} Do not ask again for what is recorded. "
+                f"Speak warmly, one short question at a time. What they said last: {said}")
 
     def _switch_to(self, topic: TopicDef) -> list[dict]:
         if self.topic:
@@ -364,3 +421,40 @@ class SessionRegistry:
         now = time.time()
         for k in [k for k, (_, c) in self._items.items() if now - c.last_seen > self.ttl]:
             del self._items[k]
+
+
+def fixed_phrases() -> list[tuple[str, str]]:
+    """Every sentence the agent says word for word (no user data in them): cached on disk and made at start-up.
+    Sentences are split exactly as the app splits a reply before asking for its audio."""
+    from ..voice_tts import sentences
+
+    out: dict[tuple[str, str], None] = {}
+
+    def add(text: str, lang: str):
+        if "{" not in text:
+            for s in sentences(text):
+                out[(s, lang)] = None
+
+    # Most used first: start-up spends the free TTS quota on these before the rare lines.
+    for lang in ("hi", "en"):
+        add(GREETING[lang], lang)
+        add(WHICH[lang], lang)
+        for t in TOPICS.values():
+            add(t.greeting[lang], lang)
+            for sd in t.slots:
+                add(sd.ask[lang], lang)
+            add(EMPATHY[t.id][lang] + (FRAUD_TIP[lang] if t.id == "Fraud" else "") + t.slots[0].ask[lang], lang)
+        add(DRAFTS_READY[lang], lang)
+    for lang in ("hi", "en"):
+        for t in TOPICS.values():
+            add(t.done[lang], lang)
+            for sd in t.slots:
+                add(RETRY[lang] + sd.ask[lang], lang)
+                for a in ACKS[lang]:
+                    add(a + sd.ask[lang], lang)
+        for table in (THINK, AGAIN, SCOPE, CALM, HANDOVER, SAFETY, HANG_UP):
+            add(table[lang], lang)
+        for table in (DANGER, URGENT_DANGER, URGENT):
+            for d in table.values():
+                add(d[lang], lang)
+    return list(out)

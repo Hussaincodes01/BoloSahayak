@@ -2,7 +2,12 @@
 
 The agent's reply text is turned into natural speech on the server. Pauses ("…") and a soft sigh before
 sympathetic lines become the TTS model's expressive tags, and a short style note asks for a warm, calm helper.
-Returned as 24 kHz mono 16-bit WAV. Replies repeat a lot ("PNR bataiye?"), so audio is cached.
+Returned as 24 kHz mono 16-bit WAV.
+
+Cost and latency: the app asks for one sentence at a time (it starts playing sentence one while sentence two is
+made), and most sentences are fixed phrases ("Kitne paise gaye?"). Those are cached on disk forever and made
+once at start-up, so a typical turn needs no TTS call at all. Sentences with digits or names (personal data)
+are only kept in a small memory cache, never written to disk.
 """
 
 from __future__ import annotations
@@ -15,6 +20,9 @@ import logging
 import re
 import struct
 from collections import OrderedDict
+from pathlib import Path
+
+from .agent.cache import METRICS
 
 log = logging.getLogger("bs.tts")
 
@@ -43,33 +51,118 @@ def prepare(text: str, tags: bool) -> str:
     return t.strip()
 
 
+_SENTENCE_END = re.compile(r"(?<=[.?!।])\s+")
+
+
+MIN_CHUNK = 24
+
+
+def sentences(text: str) -> list[str]:
+    """Split a reply where the app splits it (SpeechChunks.kt does the same), so each piece is cached on its
+    own and the first one can play while the next is made. Very short sentences are joined to the next one
+    so the voice doesn't sound choppy."""
+    out, buf = [], ""
+    for part in (p.strip() for p in _SENTENCE_END.split(" ".join(text.split()))):
+        if not part:
+            continue
+        buf = f"{buf} {part}" if buf else part
+        if len(buf) >= MIN_CHUNK:
+            out.append(buf)
+            buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
 def wav(pcm: bytes, rate: int = 24000) -> bytes:
     header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
     return header + b"data" + struct.pack("<I", len(pcm)) + pcm
 
 
 class Tts:
-    def __init__(self, api_key: str, model: str, timeout_s: float = 20, cache_size: int = 300):
-        from google import genai
+    def __init__(self, api_key: str, model: str, timeout_s: float = 20, cache_size: int = 300,
+                 cache_dir: str | None = None, client=None):
+        if client is None:
+            from google import genai
 
-        self._client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key)
+        self._client = client
         self.model = model
         self._timeout = timeout_s
         self._cache: OrderedDict[str, bytes] = OrderedDict()
         self._size = cache_size
+        self._dir = Path(cache_dir) if cache_dir else None
+        if self._dir:
+            self._dir.mkdir(parents=True, exist_ok=True)
+        self._inflight: dict[str, asyncio.Future] = {}
+        # Only sentences the agent itself always says (questions, greetings…) may go to disk. Anything else
+        # could hold what the user said, so it stays in memory only.
+        self._fixed: set[str] = set()
+
+    def allow_disk(self, phrases) -> None:
+        self._fixed |= {" ".join(t.split()) for t, _ in phrases}
+
+    def _key(self, text: str, lang: str, name: str) -> str:
+        norm = " ".join(text.split())
+        return hashlib.sha256(f"{self.model}|{name}|{lang}|{norm}".encode()).hexdigest()
 
     async def speak(self, text: str, lang: str = "hi", voice: str = "female") -> bytes:
         lang = "en" if lang.startswith("en") else "hi"
         name = VOICES.get(voice, VOICES["female"])
-        key = hashlib.sha256(f"{self.model}|{name}|{lang}|{text}".encode()).hexdigest()
+        key = self._key(text, lang, name)
         if key in self._cache:
             self._cache.move_to_end(key)
+            METRICS.inc("tts_memory")
             return self._cache[key]
-        audio = await asyncio.wait_for(self._generate(text, lang, name), timeout=self._timeout)
+        disk = self._dir / f"{key}.wav" if self._dir and " ".join(text.split()) in self._fixed else None
+        if disk and disk.exists():
+            audio = disk.read_bytes()
+            METRICS.inc("tts_disk")
+            self._remember(key, audio)
+            return audio
+        if key in self._inflight:  # the same sentence is already being made (prewarm or another user): share it
+            return await asyncio.shield(self._inflight[key])
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._inflight[key] = fut
+        try:
+            audio = await asyncio.wait_for(self._generate(text, lang, name), timeout=self._timeout)
+            METRICS.inc("tts_model")
+            fut.set_result(audio)
+        except BaseException as e:
+            fut.set_exception(e)
+            fut.exception()  # mark retrieved
+            raise
+        finally:
+            self._inflight.pop(key, None)
+        if disk:
+            tmp = disk.with_suffix(".tmp")
+            tmp.write_bytes(audio)
+            tmp.replace(disk)
+        self._remember(key, audio)
+        return audio
+
+    def _remember(self, key: str, audio: bytes) -> None:
         self._cache[key] = audio
         if len(self._cache) > self._size:
             self._cache.popitem(last=False)
-        return audio
+
+    async def prewarm(self, phrases: list[tuple[str, str]], voices=("female",), concurrency: int = 2) -> int:
+        """Make the fixed phrases once (in the background at start-up). Already-cached ones cost nothing."""
+        self.allow_disk(phrases)
+        sem = asyncio.Semaphore(concurrency)
+        made = 0
+
+        async def one(text: str, lang: str, voice: str):
+            nonlocal made
+            async with sem:
+                try:
+                    await self.speak(text, lang, voice)
+                    made += 1
+                except Exception as e:  # noqa: BLE001 — quota or network: the phrase is made on first use instead
+                    log.info("tts prewarm skipped: %s", type(e).__name__)
+
+        await asyncio.gather(*(one(t, lang, v) for t, lang in phrases for v in voices))
+        return made
 
     async def _generate(self, text: str, lang: str, voice: str) -> bytes:
         if tagged_family(self.model):
