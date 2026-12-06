@@ -41,7 +41,7 @@ VENV = HERE / ".venv"
 ENV_FILE = HERE / ".env.local"
 TOOLS = HERE / "tools"
 REQS = HERE / "requirements-local.txt"
-APP_DOWNLOAD_URL = "https://github.com/Hussaincodes01/BoloSahayak/releases/download/build-v2-11/BoloSahayak-v2.apk"
+APP_DOWNLOAD_URL = "https://github.com/Hussaincodes01/BoloSahayak/releases/download/build-v2-13/BoloSahayak-v2.apk"
 GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey"
 # Natural-voice models, best first. Each is tried with a real 1-second conversation; the first that answers wins.
 LIVE_MODELS = ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview",
