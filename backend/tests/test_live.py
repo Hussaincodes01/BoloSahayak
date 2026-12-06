@@ -31,8 +31,11 @@ class FakeModel:
     async def __aexit__(self, *a):
         return False
 
-    async def send_realtime_input(self, audio):
-        self.sent.append(audio)
+    async def send_realtime_input(self, audio=None, text=None):
+        if audio is not None:
+            self.sent.append(audio)
+        if text is not None:
+            self.notes.append(text)
 
     async def send_client_content(self, turns, turn_complete=True):
         self.notes.append(turns["parts"][0]["text"])
@@ -126,3 +129,29 @@ def test_live_secret_said_aloud_triggers_safety_stop(client):
     got, model = run(client, [heard("mera OTP 482913 hai"), says("Ruk jaiye", done=True), says("Call 9876543210")])
     assert any(e["type"] == "safety_stop" for e in got)
     assert all("482913" not in str(e) for e in got)
+
+
+def test_gemini_failure_falls_back_with_4503(client):
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    async def broken(settings, conv, handle):
+        raise RuntimeError("quota exceeded")
+
+    client.app.state.services.settings.gemini_api_key = "test"
+    client.app.state.live_connect = broken
+    with pytest.raises(WebSocketDisconnect) as e:
+        with client.websocket_connect("/v1/live", headers=H()) as ws:
+            ws.receive_json()
+    assert e.value.code == 4503
+
+
+def test_live_config_per_model_family():
+    from types import SimpleNamespace
+
+    from app.routes.live import live_config
+    for model, affective, blocking in [("gemini-2.5-flash-native-audio-preview-12-2025", True, False),
+                                       ("gemini-3.1-flash-live-preview", False, False), ("gemini-3.8-live", False, True)]:
+        cfg = live_config(SimpleNamespace(gemini_live_model=model, gemini_voice="Aoede"), "hi")
+        assert ("enable_affective_dialog" in cfg) == affective
+        assert (cfg["tools"][0]["function_declarations"][0].get("behavior") == "BLOCKING") == blocking

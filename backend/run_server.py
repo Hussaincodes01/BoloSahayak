@@ -43,10 +43,10 @@ TOOLS = HERE / "tools"
 REQS = HERE / "requirements-local.txt"
 APP_DOWNLOAD_URL = "https://github.com/Hussaincodes01/BoloSahayak/releases/download/build-v2-9/BoloSahayak-v2.apk"
 GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey"
-# Natural-voice models, best first. The first one this key can use is picked automatically.
-LIVE_MODELS = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview",
+# Natural-voice models, best first. Each is tried with a real 1-second conversation; the first that answers wins.
+LIVE_MODELS = ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview",
                "gemini-2.5-flash-native-audio-preview-09-2025"]
-TEXT_MODELS = ["gemini-flash-latest", "gemini-2.5-flash"]
+TEXT_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"]
 
 
 def say(msg: str = "", color: str = "") -> None:
@@ -130,8 +130,53 @@ def ask_gemini_key(env: dict[str, str], args) -> None:
         say("Skipped. Run with --gemini-key KEY any time to add it.", "y")
 
 
+def explain(e: Exception) -> str:
+    text = f"{type(e).__name__}: {e}"
+    low = text.lower()
+    if "api key not valid" in low or "api_key_invalid" in low or "permission" in low and "denied" in low:
+        return "the key was refused (copy it again from AI Studio)"
+    if "429" in low or "resource_exhausted" in low or "quota" in low:
+        return "no free quota for this model on your key right now"
+    if "404" in low or "not found" in low or "not supported" in low:
+        return "this model isn't available to your key"
+    if "location" in low or "region" in low:
+        return "not available in your region"
+    return text[:160]
+
+
+def try_live(key: str, model: str) -> str | None:
+    """Opens a real Live session with the server's own settings and waits for a spoken reply. None = works."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from google import genai
+
+    sys.path.insert(0, str(HERE))
+    from app.routes.live import live_config
+
+    async def run():
+        client = genai.Client(api_key=key)
+        cfg = live_config(SimpleNamespace(gemini_live_model=model, gemini_voice="Aoede"), "hi")
+        async with client.aio.live.connect(model=model, config=cfg) as session:
+            await session.send_realtime_input(text="Just say: namaste.")
+            async for msg in session.receive():
+                sc = msg.server_content
+                if msg.data or (sc and (sc.output_transcription or sc.model_turn)):
+                    return
+                if sc and sc.turn_complete:
+                    return
+
+    try:
+        asyncio.run(asyncio.wait_for(run(), timeout=20))
+        return None
+    except asyncio.TimeoutError:
+        return "no answer within 20 seconds"
+    except Exception as e:  # noqa: BLE001
+        return explain(e)
+
+
 def check_gemini(env: dict[str, str]) -> bool:
-    """Checks the key and picks models this key can use. Never stops the server: without Gemini it still works."""
+    """Checks the key and picks models this key can really use. Never stops the server: without Gemini it still works."""
     key = env.get("BS_GEMINI_API_KEY")
     if not key:
         return False
@@ -142,21 +187,42 @@ def check_gemini(env: dict[str, str]) -> bool:
         client = genai.Client(api_key=key)
         names = {m.name.removeprefix("models/"): m for m in client.models.list()}
     except Exception as e:  # noqa: BLE001
-        say(f"  The Gemini key didn't work ({type(e).__name__}: {str(e)[:120]}). Running without Gemini.", "y")
+        say(f"  The Gemini key didn't work: {explain(e)}. Running without Gemini.", "y")
         say(f"  Make a new key at {GEMINI_KEY_PAGE} and run: run_server.py --gemini-key NEW_KEY", "y")
         return False
-    live = next((m for m in LIVE_MODELS if m in names), None)
-    live = live or next((n for n, m in names.items() if "bidiGenerateContent" in (getattr(m, "supported_actions", None) or [])), None)
-    text = next((m for m in TEXT_MODELS if m in names), None)
+
+    text = None
+    for m in [m for m in TEXT_MODELS if m in names or m == "gemini-flash-latest"]:
+        try:
+            client.models.generate_content(model=m, contents="Reply with OK")
+            text = m
+            break
+        except Exception as e:  # noqa: BLE001
+            say(f"  understanding model {m}: {explain(e)}", "y")
     if text:
         env["BS_GEMINI_TEXT_MODEL"] = text
+
+    live_capable = [n for n, m in names.items() if "bidiGenerateContent" in (getattr(m, "supported_actions", None) or [])]
+    candidates = [m for m in LIVE_MODELS if m in names] + sorted(set(live_capable) - set(LIVE_MODELS), reverse=True)
+    if not candidates:
+        say("  Your key lists no Live (voice) models. The phone's own voice will be used.", "y")
+    live = None
+    for m in candidates:
+        say(f"  trying natural voice with {m}…")
+        problem = try_live(key, m)
+        if problem is None:
+            live = m
+            break
+        say(f"    ✗ {problem}", "y")
     if live:
         env["BS_GEMINI_LIVE_MODEL"] = live
-        say(f"  Gemini OK · understanding: {text or 'default'} · natural voice: {live}", "g")
     else:
-        say("  Gemini OK for understanding, but this key has no Live (natural voice) model. The phone's own voice will be used.", "y")
         env.pop("BS_GEMINI_LIVE_MODEL", None)
-    return True
+    say(f"  Gemini · understanding: {text or 'off'} · natural voice: {live or 'off (phone voice)'}", "g" if live else "y")
+    if not live and candidates:
+        say("  Natural voice needs a Live model your key can use. Check https://aistudio.google.com/live with the same", "y")
+        say("  Google account; if it works there but not here, send me the lines above.", "y")
+    return bool(text or live)
 
 
 # ------------------------------------------------------------------ 4. the server
@@ -166,6 +232,8 @@ def start_server(env: dict[str, str], port: int, gemini_ok: bool) -> subprocess.
     run_env.update({k: v for k, v in env.items() if k.startswith("BS_")})
     if not gemini_ok:
         run_env.pop("BS_GEMINI_API_KEY", None)
+    if not env.get("BS_GEMINI_LIVE_MODEL"):
+        run_env["BS_LIVE_VOICE"] = "false"
     run_env.update({
         "BS_ENV": "dev",                  # own-PC mode: no SMS service; login codes are printed in this window
         "BS_DEV_OTP_CODE": "",            # a fresh random code for every login (never a fixed one on the internet)

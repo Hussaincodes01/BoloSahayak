@@ -206,32 +206,54 @@ class LiveBridge:
         self.agent_turn = ""
 
 
+def live_family(model: str) -> str:
+    """Live models differ: 2.5 native-audio (affective dialog), 3.1 (no mid-session client content),
+    3.8 and newer (async tools by default, affective dialog removed)."""
+    if "2.5" in model or "native-audio" in model:
+        return "2.5"
+    if "3.1" in model:
+        return "3.1"
+    return "3.8+"
+
+
+def live_config(settings, lang: str, handle: str | None = None) -> dict:
+    family = live_family(settings.gemini_live_model)
+    tools = TOOLS
+    if family == "3.8+":
+        # Newer models call tools without waiting by default; ours must wait (the engine decides what is stored).
+        tools = [{"function_declarations": [dict(f, behavior="BLOCKING") for f in TOOLS[0]["function_declarations"]]}]
+    config = {
+        "response_modalities": ["AUDIO"],
+        "system_instruction": PROMPT + f"\nThe app's language setting is {'English' if lang == 'en' else 'Hindi'}.",
+        "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": settings.gemini_voice}}},
+        "input_audio_transcription": {},
+        "output_audio_transcription": {},
+        "tools": tools,
+    }
+    if family == "2.5":
+        config["enable_affective_dialog"] = True   # tone follows the user's emotion (removed in newer models)
+    if handle:
+        config["session_resumption"] = {"handle": handle}
+    return config
+
+
+async def send_text(model, text: str) -> None:
+    """Text into a live session. send_realtime_input works on every Live model (3.1 rejects mid-session client content)."""
+    await model.send_realtime_input(text=text)
+
+
 async def _connect(settings, conv: Conversation, handle: str | None):
     from google import genai
-    from google.genai import types
 
-    client = genai.Client(api_key=settings.gemini_api_key, http_options={"api_version": "v1alpha"})
-    extra = {}
-    if "native-audio" in settings.gemini_live_model:
-        extra["enable_affective_dialog"] = True   # tone that follows the user's emotion (2.5 native-audio models)
-    config = types.LiveConnectConfig(
-        **extra,
-        response_modalities=["AUDIO"],
-        system_instruction=PROMPT + f"\nThe app's language setting is {'English' if conv.lang == 'en' else 'Hindi'}.",
-        speech_config={"voice_config": {"prebuilt_voice_config": {"voice_name": settings.gemini_voice}}},
-        input_audio_transcription={},
-        output_audio_transcription={},
-        tools=TOOLS,
-        session_resumption={"handle": handle} if handle else {},
-    )
-    return client.aio.live.connect(model=settings.gemini_live_model, config=config)
+    client = genai.Client(api_key=settings.gemini_api_key)
+    return client.aio.live.connect(model=settings.gemini_live_model, config=live_config(settings, conv.lang, handle))
 
 
 @router.websocket("/live")
 async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", session: str | None = None):
     app = ws.app
     svc = app.state.services
-    if not svc.settings.gemini_api_key:
+    if not svc.settings.gemini_api_key or not svc.settings.live_voice:
         await ws.close(code=4503)  # the app falls back to /v1/voice with on-device speech
         return
     try:
@@ -245,23 +267,32 @@ async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sessi
     if not svc.limiter.allow(f"live:{ident.owner_key}", 12, 3600):
         await ws.close(code=4429)
         return
-    await ws.accept()
-
     registry = app.state.sessions
     conv = registry.get(session, ident.owner_key) if session and SESSION_RE.match(session) else None
     if conv is None:
         conv = Conversation(agent if agent in TOPICS else "General", lang[:10], app.state.extractor)
         if session and SESSION_RE.match(session):
             registry.put(session, ident.owner_key, conv)
-    else:
-        for e in conv.snapshot():
-            await ws.send_json(e)
     bridge = LiveBridge(conv)
     started = time.monotonic()
     connect = app.state.live_connect or _connect
 
+    # Open the Gemini session first. If Gemini refuses (bad key, quota, model gone), tell the phone with 4503
+    # before accepting, and it carries on with its own voice instead of a dead line.
     try:
-        async with await connect(svc.settings, conv, getattr(conv, "live_handle", None)) as model:
+        session_cm = await connect(svc.settings, conv, getattr(conv, "live_handle", None))
+        model = await session_cm.__aenter__()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Gemini Live unavailable (%s: %s); phone falls back to its own voice", type(e).__name__, str(e)[:200])
+        await ws.close(code=4503)
+        return
+    await ws.accept()
+    if conv.started:
+        for e in conv.snapshot():
+            await ws.send_json(e)
+
+    try:
+        if True:
             async def phone_to_model():
                 window_start, window_bytes = time.monotonic(), 0
                 while True:
@@ -292,14 +323,12 @@ async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sessi
                                 await ws.send_json(conv._ev("safety_stop", text="Never share an OTP, PIN, CVV or card number, not even with me."))
                                 continue
                             bridge.heard = (bridge.heard + " " + check.text).strip()[-4000:]
-                            await model.send_client_content(turns={"role": "user", "parts": [{"text": guard.wrap_untrusted(check.text)}]},
-                                                            turn_complete=True)
+                            await send_text(model, guard.wrap_untrusted(check.text))
                         elif m.get("type") == "edit_slot" and isinstance(m.get("key"), str) and isinstance(m.get("value"), str):
                             for e in conv.edit_slot(m["key"][:40], m["value"][:500]):
                                 if e["type"] != "agent":
                                     await ws.send_json(e)
-                            await model.send_client_content(turns={"role": "user", "parts": [{"text":
-                                f"[App note] The user corrected {m['key'][:40]} on screen. Continue."}]}, turn_complete=False)
+                            await send_text(model, f"[App note] The user corrected {m['key'][:40]} on screen. Continue.")
 
             async def model_to_phone():
                 while True:
@@ -323,7 +352,7 @@ async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sessi
                             for e in events:
                                 await ws.send_json(e)
                             if note:
-                                await model.send_client_content(turns={"role": "user", "parts": [{"text": note}]}, turn_complete=False)
+                                await send_text(model, note)
                         if sc.output_transcription and sc.output_transcription.text:
                             if bridge.user_turn:
                                 bridge.user_turn_done()
@@ -331,7 +360,7 @@ async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sessi
                             for e in events:
                                 await ws.send_json(e)
                             if note:
-                                await model.send_client_content(turns={"role": "user", "parts": [{"text": note}]}, turn_complete=True)
+                                await send_text(model, note)
                         if sc.model_turn and sc.model_turn.parts and bridge.blocked_turn != bridge.turn_no:
                             for part in sc.model_turn.parts:
                                 if part.inline_data and part.inline_data.data:
@@ -353,9 +382,14 @@ async def live(ws: WebSocket, agent: str = "General", lang: str = "hi-IN", sessi
                     raise t.exception()
     except WebSocketDisconnect:
         pass
-    except Exception:  # noqa: BLE001
-        log.exception("live session failed")
+    except Exception as e:  # noqa: BLE001
+        log.warning("live session ended: %s: %s", type(e).__name__, str(e)[:300])
         try:
             await ws.close(code=1011)
         except RuntimeError:
             pass
+    finally:
+        try:
+            await session_cm.__aexit__(None, None, None)
+        except Exception as e:  # noqa: BLE001 — closing an already-dead Gemini session
+            log.debug("closing Gemini session: %s", type(e).__name__)
